@@ -91,6 +91,14 @@ struct UserDictionary {
 
     func child(of node: Int32, unit: UInt16) -> Int32? { children[Self.key(node, unit)] }
     func entries(at node: Int32) -> [Int32] { entriesAtNode[Int(node)] }
+    func entries(for reading: [UInt16]) -> [Int32] {
+        var node = Self.root
+        for unit in reading {
+            guard let next = child(of: node, unit: unit) else { return [] }
+            node = next
+        }
+        return entries(at: node)
+    }
     func shortcuts(for reading: [UInt16]) -> [[UInt16]] { shortcuts[reading] ?? [] }
 }
 

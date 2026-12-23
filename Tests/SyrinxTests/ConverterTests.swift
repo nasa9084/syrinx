@@ -61,6 +61,61 @@ struct ConverterTests {
         #expect(Converter(dictionary: dictionary).phrases(for: "はしをわたる") == ["橋を", "渡る"])
     }
 
+    @Test func offersWhatWasChosenForTheReadingFirst() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("端", for: "はし")
+        converter.learn("箸", for: "はし")
+        #expect(converter.candidates(for: "はし").prefix(3).map(\.text) == ["箸", "端", "橋"])
+        converter.history = ConversionHistory()
+        #expect(converter.candidates(for: "はし").first?.text == "橋")
+    }
+
+    @Test func usesLearnedWordsInOtherReadings() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("箸", for: "はし")
+        #expect(converter.candidates(for: "はしをわたる").first?.text == "箸を渡る")
+    }
+
+    @Test func learnsWhichWordFollowsAnother() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("ワタル", for: "わたる")
+        converter.learn("箸", for: "はし", after: "ワタル")
+        converter.learn("端", for: "はし")
+        #expect(converter.candidates(for: "はし", after: "ワタル").first?.text == "箸")
+        #expect(converter.candidates(for: "はし").first?.text == "端")
+        #expect(converter.candidates(for: "わたるはし").first?.text == "ワタル箸")
+    }
+
+    @Test func learnsAReadingInKatakanaAsAWord() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("カナリア", for: "かなりあ")
+        #expect(converter.candidates(for: "かなりあをわたる").first?.text == "カナリアを渡る")
+    }
+
+    @Test func keepsTheHistoryWhenSaved() throws {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("箸", for: "はし")
+        converter.learn("カナリア", for: "かなりあ")
+        let saved = try JSONEncoder().encode(converter.history)
+        let other = Converter(dictionary: dictionary)
+        other.history = try JSONDecoder().decode(ConversionHistory.self, from: saved)
+        #expect(other.history == converter.history)
+        for reading in ["はし", "はしをわたる", "かなりあを"] {
+            #expect(other.candidates(for: reading) == converter.candidates(for: reading))
+        }
+    }
+
+    @Test func forgetsTheOldestPastTheLimit() {
+        var history = ConversionHistory()
+        for number in 0...5_000 {
+            let word = ConversionHistory.Word(reading: "\(number)", text: "\(number)", left: 1, right: 1)
+            history.add(words: [word], corrections: [], pairs: [], text: word.text, for: word.reading)
+        }
+        #expect(history.words.count == 4_500)
+        #expect(history.texts.count == 4_500)
+        #expect(history.texts["0"] == nil && history.texts["5000"] == ["5000"])
+    }
+
     @Test func keepsTheBeginningTheCallerChose() {
         let converter = Converter(dictionary: dictionary)
         #expect(converter.bestText(for: "はしをわたる", beginningWith: "箸") == "箸を渡る")

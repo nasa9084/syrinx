@@ -4,6 +4,7 @@ Swiftだけで書いた、かな漢字変換エンジン。iOSのキーボード
 
 - 読みを渡すと候補を返す。前の変換との差分だけを計算する
 - 書き出しを指定して変換し直せる（言語モデルと組み合わせるため）
+- 選んだ単語と、直前の単語との組を学習する
 - 辞書は1つのファイルにまとめ、メモリに割り当てて読む
 
 ## 使い方
@@ -28,6 +29,11 @@ converter.userWords = [
     UserWord(reading: "ぐぐる", text: "ググる", kind: .godanVerb),  // ググった、ググらない、なども出る
     UserWord(reading: "じゅうしょ", text: "東京都…", kind: .shortcut),  // 読み全体が一致したときだけ出す
 ]
+
+// 学習。contextは前にある文で、直前の単語との組を覚えるのに使う
+converter.learn("箸", for: "はし", after: "新しい")
+converter.candidates(for: "はし", after: "新しい")
+let saved = try JSONEncoder().encode(converter.history)  // 次の起動時に converter.history へ戻す。空にすると忘れる
 ```
 
 採点のしかたは [Evaluation](Evaluation/README.md) にある。

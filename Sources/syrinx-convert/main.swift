@@ -5,9 +5,10 @@ import Syrinx
 // With --phrases, writes the best conversion cut into phrases.
 // With --prefix, each line is a reading, a tab and how the text must begin. Writes the best text, or nothing.
 // With --user and a file of "reading, tab, text" lines (then a tab and the kind, unless it is a noun), also uses those words.
+// With --learn, each line is a reading, a tab and the text to choose. Learns it after writing the candidates.
 // With --time, types each reading one character at a time instead and reports how long each character took.
 guard CommandLine.arguments.count >= 2 else {
-    FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix] [--user <file>]\n".utf8))
+    FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix | --learn] [--user <file>]\n".utf8))
     exit(64)
 }
 let dictionary = try ConversionDictionary(contentsOf: URL(filePath: CommandLine.arguments[1]))
@@ -52,6 +53,11 @@ if mode == "--time" {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             print(converter.bestText(for: fields[0], beginningWith: fields.count > 1 ? fields[1] : "") ?? "")
             fflush(nil)
+        } else if mode == "--learn" {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            let whole = converter.candidates(for: fields[0]).filter { $0.readingLength == fields[0].utf16.count }
+            print(whole.map(\.text).joined(separator: "\t"))
+            if fields.count > 1, !fields[1].isEmpty { converter.learn(fields[1], for: fields[0]) }
         } else {
             let whole = converter.candidates(for: line).filter { $0.readingLength == line.utf16.count }
             print(whole.map(\.text).joined(separator: "\t"))

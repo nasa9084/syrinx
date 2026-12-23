@@ -21,7 +21,11 @@ public struct Candidate: Hashable, Sendable {
 /// costs only the difference. Not thread-safe.
 public final class Converter {
     private let dictionary: ConversionDictionary
+    private var userDictionary = UserDictionary()
+    private var historyIndex = HistoryIndex()
     private var lattice: Lattice
+    /// The last word learned, which the next one is learned together with
+    private var lastWord: ConversionHistory.Word?
 
     public init(dictionary: ConversionDictionary) {
         self.dictionary = dictionary
@@ -30,15 +34,112 @@ public final class Converter {
 
     /// The words the user registered. Changing them makes the next conversion start over
     public var userWords: [UserWord] = [] {
-        didSet { lattice = Lattice(dictionary: dictionary, userDictionary: UserDictionary(userWords, forms: dictionary.userForms)) }
+        didSet { update() }
+    }
+
+    /// What was learned so far. Save it and set it again next time, or set an empty one to forget everything
+    public var history: ConversionHistory {
+        get { learned }
+        set {
+            learned = newValue
+            lastWord = nil
+            update()
+        }
+    }
+    private var learned = ConversionHistory()
+
+    private func update() {
+        let newWords = learned.words.keys.filter(\.isNew).map { UserWord(reading: $0.reading, text: $0.text) }
+        userDictionary = UserDictionary(userWords + newWords, forms: dictionary.userForms)
+        historyIndex = HistoryIndex(learned, ids: ids)
+        lattice = Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex)
+    }
+
+    /// The ids in the lattice of a learned word
+    private func ids(of word: ConversionHistory.Word) -> [Int32] {
+        let reading = Array(word.reading.utf16)
+        let text = Array(word.text.utf16)
+        let entries = userDictionary.entries(for: reading).filter { userDictionary.entries[Int($0)].text == text }
+            .map { Lattice.Node.firstUserWord - $0 }
+        guard !word.isNew, let range = dictionary.words(for: reading) else { return entries }
+        let words = (range.start..<range.end).filter { index in
+            var surface: [UInt16] = []
+            dictionary.appendSurface(ofWord: index, reading: reading[...], to: &surface)
+            return surface == text
+        }
+        let same = words.filter { dictionary.leftID(ofWord: $0) == word.left && dictionary.rightID(ofWord: $0) == word.right }
+        return entries + (same.isEmpty ? words : same).map(Int32.init)
+    }
+
+    private func setReading(_ units: [UInt16], after context: String) {
+        // Only the last word before the reading matters
+        let context = Array(context.utf16.suffix(20))
+        if context != lattice.context {
+            lattice = Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex, context: context)
+        }
+        lattice.setReading(units)
+    }
+
+    /// Remember that the user chose a text for a reading, so that it comes first next time, and its words sooner in other
+    /// readings. `context` is the text before it
+    public func learn(_ text: String, for reading: String, after context: String = "") {
+        let units = Array(reading.utf16)
+        let textUnits = Array(text.utf16)
+        guard !units.isEmpty, !textUnits.isEmpty else { return }
+        var words: [ConversionHistory.Word] = []
+        var phraseWords: [ConversionHistory.Word] = []
+        var corrections = Set<ConversionHistory.Word>()
+        setReading(units, after: context)
+        let expected = Set((lattice.paths(limit: 1).first?.nodes ?? []).map { [lattice.nodes[$0].start, lattice.nodes[$0].word] })
+        let path = lattice.path(beginningWith: textUnits).flatMap { $0.text == textUnits ? $0 : nil }
+        if textUnits == units.map(katakana), textUnits != units, path?.nodes.count != 1 {
+            // In no dictionary as one word. A noun from now on
+            words = [ConversionHistory.Word(reading: reading, text: text, left: 0, right: 0, isNew: true)]
+            phraseWords = words
+            corrections = Set(words)
+        } else if let path {
+            var previous: Lattice.Node?
+            for index in path.nodes {
+                let node = lattice.nodes[index]
+                var surface: [UInt16] = []
+                lattice.appendText(of: node, to: &surface)
+                let word = ConversionHistory.Word(
+                    reading: String(decoding: units[Int(node.start)..<Int(node.end)], as: UTF16.self),
+                    text: String(decoding: surface, as: UTF16.self), left: node.left, right: node.right)
+                words.append(word)
+                // Particles and endings would come up where they do not belong
+                let startsPhrase = previous.map { dictionary.isPhraseBoundary(right: $0.right, left: node.left) } ?? true
+                if startsPhrase, node.word != Lattice.Node.passthrough {
+                    phraseWords.append(word)
+                    if !expected.contains([node.start, node.word]) { corrections.insert(word) }
+                }
+                previous = node
+            }
+        }
+        var pairs = zip(words, words.dropFirst()).map { ConversionHistory.Pair(previous: $0, word: $1) }
+        if let lastWord, let first = words.first, context.hasSuffix(lastWord.text) {
+            pairs.append(ConversionHistory.Pair(previous: lastWord, word: first))
+        }
+        // Nearly anything follows a particle, so a pair with one says little
+        pairs.removeAll { Self.isHiragana($0.previous.text) || Self.isHiragana($0.word.text) }
+        let isNew = words.contains { $0.isNew && learned.words[$0] == nil }
+        learned.add(words: phraseWords, corrections: corrections, pairs: pairs, text: text, for: reading)
+        if isNew {
+            update()
+        } else {
+            historyIndex.add(words: phraseWords, pairs: pairs, of: learned, ids: ids)
+            lattice = Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex)
+        }
+        lastWord = words.last
     }
 
     /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself.
     /// Symbols for the whole reading come after a few conversions, or right after the reading when it is a symbol too
-    public func candidates(for reading: String, limit: Int = 10) -> [Candidate] {
+    /// What was chosen for the same reading before comes first of all but the shortcuts. `context` is the text before the reading
+    public func candidates(for reading: String, after context: String = "", limit: Int = 10) -> [Candidate] {
         let units = Array(reading.utf16)
         guard !units.isEmpty else { return [] }
-        lattice.setReading(units)
+        setReading(units, after: context)
 
         var candidates: [Candidate] = []
         var seen = Set<Candidate>()
@@ -52,6 +153,11 @@ public final class Converter {
 
         for text in lattice.userDictionary.shortcuts(for: units) { add(text, length: units.count) }
         let paths = lattice.paths(limit: limit)
+        // What followed the same word before is a better guess than what was chosen last
+        if let best = paths.first, historyIndex.pairBonus(context: lattice.context, word: lattice.nodes[best.nodes[0]].word) > 0 {
+            add(best.text, length: units.count)
+        }
+        for text in (learned.texts[reading] ?? []).reversed() { add(Array(text.utf16), length: units.count) }
         let symbols = lattice.dictionary.symbols.symbols(for: units)
         let isSymbol = !units.contains { (0x3041...0x309F).contains($0) }
         // Enough to be seen, without pushing the other conversions of words like まる far back. 空 and the like for から come first
@@ -79,13 +185,13 @@ public final class Converter {
 
     /// The best way to write the reading, leaving out shortcuts, so that the text begins with `prefix`, or nil if the dictionary has none
     public func bestText(for reading: String, beginningWith prefix: String = "") -> String? {
-        lattice.setReading(Array(reading.utf16))
+        setReading(Array(reading.utf16), after: "")
         return lattice.path(beginningWith: Array(prefix.utf16)).map { String(decoding: $0.text, as: UTF16.self) }
     }
 
     /// The best conversion cut into phrases (bunsetsu)
     public func phrases(for reading: String) -> [String] {
-        lattice.setReading(Array(reading.utf16))
+        setReading(Array(reading.utf16), after: "")
         guard let path = lattice.paths(limit: 1).first else { return [] }
         var phrases: [[UInt16]] = [[]]
         var previous: Lattice.Node?
@@ -104,6 +210,8 @@ public final class Converter {
             || text.allSatisfy { (0x3041...0x309F).contains($0) || $0 == 0x30FC }
             || text.allSatisfy { (0x30A0...0x30FF).contains($0) }
     }
+
+    private static func isHiragana(_ text: String) -> Bool { text.utf16.allSatisfy { (0x3041...0x309F).contains($0) } }
 
     private func firstPhrase(of path: Path) -> (text: [UInt16], length: Int) {
         var text: [UInt16] = []

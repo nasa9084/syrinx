@@ -148,6 +148,15 @@ public final class ConversionDictionary: @unchecked Sendable {
         return WordRange(start: Int(readingStarts[reading]), end: Int(readingStarts[reading + 1]))
     }
 
+    func words(for reading: [UInt16]) -> WordRange? {
+        var node = Self.root
+        for unit in reading {
+            guard let next = child(of: node, code: KanaCode.encode(unit)) else { return nil }
+            node = next
+        }
+        return words(at: node)
+    }
+
     // MARK: - Words
 
     func leftID(ofWord word: Int) -> UInt16 { posPairs[Int(wordPOS[word]) * 2] }

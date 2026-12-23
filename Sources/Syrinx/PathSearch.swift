@@ -53,8 +53,7 @@ extension Lattice {
             for index in nodes(endingAt: start) {
                 let previous = nodes[index]
                 let costAfter =
-                    step.costAfter + node.wordCost
-                    + transitionCost(right: previous.right, left: node.left, position: start)
+                    step.costAfter + node.wordCost + transitionCost(from: previous, to: node)
                 queue.push(cost: previous.pathCost + costAfter, value: Int32(steps.count))
                 steps.append(Step(node: Int32(index), next: value, costAfter: costAfter))
                 budget -= 1
@@ -96,8 +95,8 @@ extension Lattice {
                     let matched = Int(state.matched)
                     let compared = min(prefix.count - matched, text.count)
                     guard (0..<compared).allSatisfy({ prefix[matched + $0] == text[$0] }) else { continue }
-                    let cost =
-                        state.cost + node.wordCost + transitionCost(right: state.right, left: node.left, position: start)
+                    let before = state.node < 0 ? nil : nodes[Int(state.node)]
+                    let cost = state.cost + node.wordCost + transitionCost(from: before, to: node)
                     let key = UInt64(matched + compared) << 16 | UInt64(node.right)
                     if let other = best[key], other.cost <= cost { continue }
                     best[key] = State(

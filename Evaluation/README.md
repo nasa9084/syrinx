@@ -19,6 +19,8 @@ cut -f1 ajimee.tsv | syrinx-convert mozc.syrinxdict > own.tsv
 python3 score.py ajimee.tsv own.tsv --errors --spelling
 ```
 
+学習は、`tatoeba.tsv` と `rohan.tsv` で採点する。1問変換するごとに正解を覚えさせて正解率が上がることと、片方をすべて覚えさせてももう片方の正解率が大きく下がらないことを見る。
+
 `--spelling` を付けると、「下さい」と「ください」、「私達」と「私たち」のような表記の違いを正解に数える（SudachiPyの正規化を使う）。公開データは表記が書き手によって違うので、エンジンの比較にはこちらを使う。まれに別の語（「一目」と「人目」）も同じとみなされる。
 
 `run_mozc.py` はUbuntuのmozc_emacs_helper、`run_azookey.py` はazooKeyのCliToolで同じ問題を変換する。

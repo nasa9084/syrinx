@@ -39,3 +39,16 @@ for pair in user-sentences:user-words user-kinds-sentences:user-kinds-words tato
     echo "$set with $words: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.user.out" --spelling)"
   done
 done
+
+# Learning the right answers one after another must help, and must not spoil the sentences of another set
+learned() { grep -v '^#' "$here/$1.tsv" | awk -F'\t' '{ split($2, answers, "|"); print $1 "\t" answers[1] }'; }
+for set in tatoeba rohan; do
+  learned "$set" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --learn > "$work/$set.learn.out"
+  echo "$set, learning each answer: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.learn.out" --spelling)"
+done
+for pair in rohan:tatoeba tatoeba:rohan; do
+  set="${pair#*:}"
+  { learned "${pair%:*}"; cut -f1 "$work/$set.tsv"; } | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --learn |
+    tail -n "$(wc -l < "$work/$set.tsv")" > "$work/$set.learn.out"
+  echo "$set after learning ${pair%:*}: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.learn.out" --spelling)"
+done
