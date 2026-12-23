@@ -244,6 +244,8 @@ public final class ConversionDictionary: @unchecked Sendable {
     func rightID(ofWord word: Int) -> UInt16 { posPairs[Int(wordPOS[word]) * 2 + 1] }
     func cost(ofWord word: Int) -> Int32 { Int32(wordCosts[word]) }
 
+    func isWrittenAsRead(_ word: Int) -> Bool { wordSurfaces[word] == DictionaryFormat.surfaceIsReading }
+
     func appendSurface(ofWord word: Int, reading: ArraySlice<UInt16>, to text: inout [UInt16]) {
         switch wordSurfaces[word] {
         case DictionaryFormat.surfaceIsReading:

@@ -73,6 +73,21 @@ struct ConverterTests {
         #expect(converter.candidates(for: "はし").first?.text == "橋")
     }
 
+    @Test func goesOnFromTheTextBefore() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.candidates(for: "は").first?.text == "歯")
+        #expect(converter.candidates(for: "は", after: "3").first?.text == "は")
+        #expect(converter.candidates(for: "は", after: "3。").first?.text == "歯")
+    }
+
+    @Test func findsWhatATextEndsWith() {
+        func endings(_ text: String) -> [UInt16] { dictionary.endings(of: Array(text.utf16)).map(\.right) }
+        #expect(endings("橋を") == [2])
+        #expect(endings("橋") == [1])
+        #expect(endings("橋を。") == [])
+        #expect(endings("") == [])
+    }
+
     @Test func readsTheWordPairsItWrote() throws {
         let read = try WordPairFile.read(WordPairFile.write([(0xFFFF_FFFF, -127), (7, 3)]))
         #expect(read.map(\.key) == [7, 0xFFFF_FFFF])

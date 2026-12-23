@@ -56,6 +56,8 @@ struct Lattice {
     let context: [UInt16]
     /// How much of the text before the reading matters
     static let contextLength = 20
+    /// What the reading can go on from, besides starting anew
+    private let endings: [ConversionDictionary.Ending]
     private(set) var reading: [UInt16] = []
     private(set) var nodes: [Node] = []
     private var columns: [Column]
@@ -68,6 +70,7 @@ struct Lattice {
         self.userDictionary = userDictionary
         self.history = history
         self.context = context
+        endings = dictionary.endings(of: context)
         columns = [Column(nodeEnd: 0, cursors: [], exits: [Exit(right: 0, cost: 0, node: -1)])]
     }
 
@@ -161,8 +164,10 @@ struct Lattice {
 
     /// The cost between two words that meet at a position
     func transitionCost(right: UInt16, left: UInt16, position: Int) -> Int32 {
-        let cost = dictionary.connectionCost(right: right, left: left)
-        return position == 0 ? cost + dictionary.startPenalty(left: left) : cost
+        guard position == 0 else { return dictionary.connectionCost(right: right, left: left) }
+        var least = dictionary.connectionCost(right: 0, left: left) + dictionary.startPenalty(left: left)
+        for ending in endings { least = min(least, ending.cost + dictionary.connectionCost(right: ending.right, left: left)) }
+        return least
     }
 
     /// The cost between two words that meet, or before the first word (`before` is nil), with what the user chose before
