@@ -11,6 +11,8 @@ package struct WordPairs {
     let starts: UnsafeBufferPointer<UInt32>
 
     package static let bucketBits = 14
+    /// How much of the text before counts as around the reading
+    private static let contextLength = 20
     /// The cost a weight of 1 stands for
     package static let unit: Int32 = 25
 
@@ -68,6 +70,7 @@ package struct WordPairs {
 
     /// Calls `body` with the key of each feature that has a character of `text` in it
     package static func forEachFeature(of text: [UInt16], after context: [UInt16], _ body: (UInt32) -> Void) {
+        let context = Array(context.suffix(contextLength))
         let units = context + text
         var runs = [Run(word: 0..<0, kana: 0..<0)]
         var start = 0
@@ -115,15 +118,28 @@ package struct WordPairs {
 }
 
 extension Lattice {
-    /// The cheapest ways to write the reading (`paths`), put in order with the words that go together
+    /// How much cheaper a word is when the text before the reading has it already: people go on about the same things
+    private static let repeatedWordBonus: Int32 = 1_000
+
+    /// The cheapest ways to write the reading (`paths`), put in order with the words that go together and those written before
     func rankedPaths(limit: Int) -> [Path] {
         var paths = paths(limit: max(limit, 10))
         for index in paths.indices {
             paths[index].cost -= dictionary.wordPairs.bonus(of: paths[index].text, after: context)
+            for node in paths[index].nodes where isInContext(nodes[node]) { paths[index].cost -= Self.repeatedWordBonus }
         }
         // Those that cost the same keep their order
         let order = paths.indices.sorted { (paths[$0].cost, $0) < (paths[$1].cost, $1) }
         return order.prefix(limit).map { paths[$0] }
+    }
+
+    /// Whether the text before the reading has a word. Words in hiragana are everywhere, so they do not count
+    private func isInContext(_ node: Node) -> Bool {
+        guard node.word != Node.passthrough else { return false }
+        var text: [UInt16] = []
+        appendText(of: node, to: &text)
+        guard context.count >= text.count, text.contains(where: { !(0x3041...0x309F).contains($0) }) else { return false }
+        return (0...context.count - text.count).contains { context[$0..<$0 + text.count].elementsEqual(text) }
     }
 }
 

@@ -73,6 +73,13 @@ struct ConverterTests {
         #expect(converter.candidates(for: "はし").first?.text == "橋")
     }
 
+    @Test func prefersWordsWrittenBefore() throws {
+        let converter = Converter(dictionary: try makeDictionary(pairs: [(0, 1)]))
+        #expect(converter.candidates(for: "はしをわたる", after: "川の端。").first?.text == "端を渡る")
+        #expect(converter.candidates(for: "はしをわたる", after: "川の端。" + String(repeating: "あ", count: 100)).first?.text == "端を渡る")
+        #expect(converter.candidates(for: "はしをわたる", after: "川の岸。").first?.text == "橋を渡る")
+    }
+
     @Test func goesOnFromTheTextBefore() {
         let converter = Converter(dictionary: dictionary)
         #expect(converter.candidates(for: "は").first?.text == "歯")

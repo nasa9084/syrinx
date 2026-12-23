@@ -55,7 +55,7 @@ struct Lattice {
     /// The text before the reading
     let context: [UInt16]
     /// How much of the text before the reading matters
-    static let contextLength = 20
+    static let contextLength = 300
     /// What the reading can go on from, besides starting anew
     private let endings: [ConversionDictionary.Ending]
     private(set) var reading: [UInt16] = []
