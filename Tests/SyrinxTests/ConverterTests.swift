@@ -22,7 +22,7 @@ private func makeDictionary() throws -> ConversionDictionary {
     add("を", "を", 2, 0)
     add("わたる", "渡る", 3, 100)
     add("わたる", "ワタル", 1, 150)
-    builder.fallbackPOS = (1, 1, 1)
+    builder.fallbackPOS = (1, 1, 1, 1)
     builder.startPenalties[2] = 3000
     builder.isPhraseBoundary = { right, left in right == 2 && left != 2 }
 
@@ -77,6 +77,39 @@ struct ConverterTests {
         #expect(converter.candidates(for: "😀").first?.text == "😀")
         #expect(converter.candidates(for: "ぬ").first?.text == "ぬ")
         #expect(converter.candidates(for: "").isEmpty)
+    }
+
+    @Test func usesTheUsersNounsInSentences() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.candidates(for: "かなりあをわたる").first?.text != "Kanariaを渡る")
+        converter.userWords = [
+            UserWord(reading: "かなりあ", text: "Kanaria"), UserWord(reading: "かなりあ", text: "金糸雀"),
+            UserWord(reading: "", text: "空"),
+        ]
+        #expect(converter.candidates(for: "かなりあをわたる").first?.text == "Kanariaを渡る")
+        #expect(converter.bestText(for: "かなりあをわたる", beginningWith: "金") == "金糸雀を渡る")
+        #expect(converter.candidates(for: "かなりあを").contains(Candidate(text: "金糸雀を", readingLength: 5, kind: .conversion)))
+        converter.userWords = []
+        #expect(converter.candidates(for: "かなりあをわたる").first?.text != "Kanariaを渡る")
+    }
+
+    @Test func offersShortcutsOnlyForTheWholeReading() {
+        let converter = Converter(dictionary: dictionary)
+        converter.userWords = [UserWord(reading: "はし", text: "東京都千代田区", kind: .shortcut)]
+        #expect(converter.candidates(for: "はし").prefix(2).map(\.text) == ["東京都千代田区", "橋"])
+        #expect(!converter.candidates(for: "はしをわたる").contains { $0.text.contains("東京") })
+    }
+
+    @Test func typingAndDeletingWithUserWordsGiveTheSameAsStartingOver() {
+        func make() -> Converter {
+            let converter = Converter(dictionary: dictionary)
+            converter.userWords = [UserWord(reading: "はしを", text: "ハシヲ"), UserWord(reading: "しをわ", text: "シヲワ")]
+            return converter
+        }
+        let converter = make()
+        for reading in ["は", "はし", "はしを", "はしをわ", "はしを", "はしをわたる", "はしわたる", "しをわ", "", "はしを"] {
+            #expect(converter.candidates(for: reading) == make().candidates(for: reading))
+        }
     }
 
     @Test func rejectsFilesThatAreNotDictionaries() throws {

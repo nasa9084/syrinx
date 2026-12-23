@@ -4,18 +4,30 @@ import Syrinx
 // Reads readings from standard input, one per line, and writes the candidates for each on a line, separated by tabs.
 // With --phrases, writes the best conversion cut into phrases.
 // With --prefix, each line is a reading, a tab and how the text must begin. Writes the best text, or nothing.
+// With --user and a file of "reading, tab, text" lines, also uses those words.
 // With --time, types each reading one character at a time instead and reports how long each character took.
 guard CommandLine.arguments.count >= 2 else {
-    FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix]\n".utf8))
+    FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix] [--user <file>]\n".utf8))
     exit(64)
 }
 let dictionary = try ConversionDictionary(contentsOf: URL(filePath: CommandLine.arguments[1]))
-let mode = CommandLine.arguments.dropFirst(2).first
+var options = Array(CommandLine.arguments.dropFirst(2))
+var userWords: [UserWord] = []
+if let index = options.firstIndex(of: "--user"), index + 1 < options.count {
+    for line in try String(contentsOf: URL(filePath: options[index + 1]), encoding: .utf8).split(separator: "\n")
+    where !line.hasPrefix("#") {
+        let fields = line.split(separator: "\t").map(String.init)
+        if fields.count == 2 { userWords.append(UserWord(reading: fields[0], text: fields[1])) }
+    }
+    options.removeSubrange(index...(index + 1))
+}
+let mode = options.first
 
 if mode == "--time" {
     var times: [Double] = []
     while let line = readLine() {
         let converter = Converter(dictionary: dictionary)
+        converter.userWords = userWords
         for length in 1...max(line.count, 1) {
             let reading = String(line.prefix(length))
             let start = ContinuousClock.now
@@ -28,6 +40,7 @@ if mode == "--time" {
     print("keys \(times.count)  median \(at(0.5)) ms  p95 \(at(0.95)) ms  p99 \(at(0.99)) ms  max \(at(1)) ms")
 } else {
     let converter = Converter(dictionary: dictionary)
+    converter.userWords = userWords
     while let line = readLine() {
         if mode == "--phrases" {
             print(converter.phrases(for: line).joined(separator: "|"))

@@ -7,7 +7,7 @@ struct Lattice {
         /// The word covers reading[start..<end]
         var start: Int32
         var end: Int32
-        /// The word in the dictionary, or `passthrough` for characters used as they are
+        /// The word in the dictionary, `passthrough` for characters used as they are, or a noun of the user (`firstUserNoun` and below)
         var word: Int32
         var left: UInt16
         var right: UInt16
@@ -18,11 +18,18 @@ struct Lattice {
         var previous: Int32
 
         static let passthrough: Int32 = -1
+        /// Words from the user's dictionary count down from here
+        static let firstUserNoun: Int32 = -2
     }
 
     private struct Cursor {
         var start: Int32
         var node: UInt32
+    }
+
+    private struct UserCursor {
+        var start: Int32
+        var node: Int32
     }
 
     /// The cheapest word with each right id among those ending at a position: all that the next words need to know
@@ -36,18 +43,21 @@ struct Lattice {
         var nodeEnd: Int
         /// The words that started earlier and may still go on past this position
         var cursors: [Cursor]
+        var userCursors: [UserCursor] = []
         var exits: [Exit] = []
         /// For each left id, the cheapest exit to it (filled in when first asked for)
         var entries: [UInt16: (cost: Int32, node: Int32)] = [:]
     }
 
     let dictionary: ConversionDictionary
+    let userDictionary: UserDictionary
     private(set) var reading: [UInt16] = []
     private(set) var nodes: [Node] = []
     private var columns: [Column]
 
-    init(dictionary: ConversionDictionary) {
+    init(dictionary: ConversionDictionary, userDictionary: UserDictionary = UserDictionary()) {
         self.dictionary = dictionary
+        self.userDictionary = userDictionary
         columns = [Column(nodeEnd: 0, cursors: [], exits: [Exit(right: 0, cost: 0, node: -1)])]
     }
 
@@ -83,6 +93,16 @@ struct Lattice {
                     right: dictionary.rightID(ofWord: word), cost: dictionary.cost(ofWord: word))
             }
         }
+        var userCursors: [UserCursor] = []
+        for cursor in columns[end - 1].userCursors + [UserCursor(start: Int32(end - 1), node: UserDictionary.root)] {
+            guard let node = userDictionary.child(of: cursor.node, unit: unit) else { continue }
+            userCursors.append(UserCursor(start: cursor.start, node: node))
+            for noun in userDictionary.nouns(at: node) {
+                add(
+                    start: Int(cursor.start), end: end, word: Node.firstUserNoun - noun, left: dictionary.fallbackPOS.userNoun,
+                    right: dictionary.fallbackPOS.userNoun, cost: UserDictionary.nounCost)
+            }
+        }
         addPassthrough(end: end)
 
         var best: [UInt16: Exit] = [:]
@@ -91,7 +111,10 @@ struct Lattice {
             if let exit = best[node.right], exit.cost <= node.pathCost { continue }
             best[node.right] = Exit(right: node.right, cost: node.pathCost, node: Int32(index))
         }
-        columns.append(Column(nodeEnd: nodes.count, cursors: cursors, exits: best.values.sorted { $0.cost < $1.cost }))
+        columns.append(
+            Column(
+                nodeEnd: nodes.count, cursors: cursors, userCursors: userCursors,
+                exits: best.values.sorted { $0.cost < $1.cost }))
     }
 
     private mutating func add(start: Int, end: Int, word: Int32, left: UInt16, right: UInt16, cost: Int32) {
@@ -159,6 +182,8 @@ struct Lattice {
         let part = reading[Int(node.start)..<Int(node.end)]
         if node.word == Node.passthrough {
             text.append(contentsOf: part)
+        } else if node.word <= Node.firstUserNoun {
+            text.append(contentsOf: userDictionary.nouns[Int(Node.firstUserNoun - node.word)])
         } else {
             dictionary.appendSurface(ofWord: Int(node.word), reading: part, to: &text)
         }

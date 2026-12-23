@@ -25,3 +25,10 @@ for set in everyday tatoeba rohan ajimee; do
   echo "$set: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.out" --spelling)"
   echo "$set: $(cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --time)"
 done
+
+# The user's words must win in their own sentences without spoiling the others
+for set in user-sentences tatoeba; do
+  grep -v '^#' "$here/$set.tsv" > "$work/$set.tsv"
+  cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --user "$here/user-words.tsv" > "$work/$set.user.out"
+  echo "$set with user words: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.user.out" --spelling)"
+done
