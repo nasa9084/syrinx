@@ -1,10 +1,10 @@
 #!/bin/bash
 # Fetch Mozc's dictionary and AJIMEE-Bench, build the dictionary, and score the converter: Evaluation/run.sh [work folder]
 set -euo pipefail
-MOZC_COMMIT=51a65ddc7870fce934afe5374806218516250a89
 AJIMEE_COMMIT=401666cd56d1a570c2021798b64b6da4396bfd45
 
 here="$(cd "$(dirname "$0")" && pwd)"
+MOZC_COMMIT="$(cat "$here/../MOZC_COMMIT")"
 work="${1:-$here/../.build/evaluation}"
 mkdir -p "$work/mozc" "$work/ajimee"
 work="$(cd "$work" && pwd)"
