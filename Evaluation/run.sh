@@ -52,3 +52,10 @@ for pair in rohan:tatoeba tatoeba:rohan; do
     tail -n "$(wc -l < "$work/$set.tsv")" > "$work/$set.learn.out"
   echo "$set after learning ${pair%:*}: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.learn.out" --spelling)"
 done
+
+# Half a reading must bring up the word, and the predictions must not push down a word typed in full
+"$work/venv/bin/python" "$here/predict.py" words "$work/tatoeba.tsv" "$work/rohan.tsv" > "$work/words.tsv"
+for part in full half; do
+  python3 "$here/predict.py" "$part" "$work/words.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --predict > "$work/words.$part.out"
+done
+python3 "$here/predict.py" score "$work/words.tsv" "$work/words.full.out" "$work/words.half.out"

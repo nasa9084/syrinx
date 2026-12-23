@@ -57,7 +57,7 @@ struct ConverterTests {
 
     @Test func offersTheFirstPhraseWithItsLength() {
         let candidates = Converter(dictionary: dictionary).candidates(for: "はしをわたる")
-        #expect(candidates.contains(Candidate(text: "橋を", readingLength: 3, kind: .conversion)))
+        #expect(candidates.contains(Candidate(text: "橋を", reading: "はしを", readingLength: 3, kind: .conversion)))
         #expect(Converter(dictionary: dictionary).phrases(for: "はしをわたる") == ["橋を", "渡る"])
     }
 
@@ -116,6 +116,28 @@ struct ConverterTests {
         #expect(history.texts["0"] == nil && history.texts["5000"] == ["5000"])
     }
 
+    @Test func predictsWordsThatGoOnPastTheReading() {
+        let converter = Converter(dictionary: dictionary)
+        converter.userWords = [
+            UserWord(reading: "わたりどり", text: "渡り鳥"), UserWord(reading: "わたしのじゅうしょ", text: "東京都", kind: .shortcut),
+        ]
+        func predictions(_ reading: String, predicts: Bool = true) -> [Candidate] {
+            converter.candidates(for: reading, predicts: predicts).filter { $0.kind == .prediction }
+        }
+        #expect(predictions("わた").map(\.text) == ["渡り鳥", "渡る", "ワタル"])
+        #expect(predictions("わた").map(\.reading) == ["わたりどり", "わたる", "わたる"])
+        #expect(predictions("わた").allSatisfy { $0.readingLength == 2 })
+        #expect(predictions("はしをわた").first == Candidate(text: "橋を渡る", reading: "はしをわたる", readingLength: 5, kind: .prediction))
+        #expect(predictions("わた", predicts: false).isEmpty)
+        #expect(predictions("わ").isEmpty)
+    }
+
+    @Test func predictsWhatWasChosenBefore() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("箸を渡る", for: "はしをわたる")
+        #expect(converter.candidates(for: "はしを", predicts: true).contains { $0.kind == .prediction && $0.text == "箸を渡る" })
+    }
+
     @Test func keepsTheBeginningTheCallerChose() {
         let converter = Converter(dictionary: dictionary)
         #expect(converter.bestText(for: "はしをわたる", beginningWith: "箸") == "箸を渡る")
@@ -149,7 +171,7 @@ struct ConverterTests {
         ]
         #expect(converter.candidates(for: "かなりあをわたる").first?.text == "Kanariaを渡る")
         #expect(converter.bestText(for: "かなりあをわたる", beginningWith: "金") == "金糸雀を渡る")
-        #expect(converter.candidates(for: "かなりあを").contains(Candidate(text: "金糸雀を", readingLength: 5, kind: .conversion)))
+        #expect(converter.candidates(for: "かなりあを").contains(Candidate(text: "金糸雀を", reading: "かなりあを", readingLength: 5, kind: .conversion)))
         converter.userWords = []
         #expect(converter.candidates(for: "かなりあをわたる").first?.text != "Kanariaを渡る")
     }
@@ -233,6 +255,12 @@ struct TrieTests {
             }
         }
         for reading in readings { #expect(surfaces(of: reading) == ["<\(reading)>"]) }
+        for prefix in readings.prefix(300).map({ $0.prefix(2) }) {
+            let found = dictionary.words(beginningWith: Array(prefix.utf16), limit: 5_000) { _, _ in 0 }
+                .map { String(decoding: dictionary.reading(ofWord: $0.word), as: UTF16.self) }
+            #expect(found.count == Set(found).count)
+            #expect(Set(found) == readings.filter { $0.hasPrefix(prefix) && $0.count > prefix.count })
+        }
         for _ in 0..<2000 {
             let reading = String((0..<4).map { _ in kana.randomElement(using: &generator)! })
             #expect(surfaces(of: reading).isEmpty == !readings.contains(reading))

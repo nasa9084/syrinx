@@ -5,11 +5,15 @@ public struct Candidate: Hashable, Sendable {
         case conversion
         /// The reading itself, in hiragana or katakana
         case reading
+        /// A word whose reading goes on past what was typed
+        case prediction
         /// A symbol the reading is the name of, or that is like the one in it
         case symbol
     }
 
     public var text: String
+    /// What the text reads as. Longer than the part it stands for when it is a prediction
+    public var reading: String
     /// How many characters (UTF-16 units) of the reading the text stands for, from its beginning
     public var readingLength: Int
     public var kind: Kind
@@ -135,16 +139,19 @@ public final class Converter {
 
     /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself.
     /// Symbols for the whole reading come after a few conversions, or right after the reading when it is a symbol too
-    /// What was chosen for the same reading before comes first of all but the shortcuts. `context` is the text before the reading
-    public func candidates(for reading: String, after context: String = "", limit: Int = 10) -> [Candidate] {
+    /// What was chosen for the same reading before comes first of all but the shortcuts. `context` is the text before the reading.
+    /// With `predicts`, also offers words that go on past the reading
+    public func candidates(for reading: String, after context: String = "", limit: Int = 10, predicts: Bool = false) -> [Candidate] {
         let units = Array(reading.utf16)
         guard !units.isEmpty else { return [] }
         setReading(units, after: context)
 
         var candidates: [Candidate] = []
         var seen = Set<Candidate>()
-        func add(_ text: [UInt16], length: Int, kind: Candidate.Kind = .conversion) {
-            let candidate = Candidate(text: String(decoding: text, as: UTF16.self), readingLength: length, kind: kind)
+        func add(_ text: [UInt16], length: Int, kind: Candidate.Kind = .conversion, reading: [UInt16]? = nil) {
+            let candidate = Candidate(
+                text: String(decoding: text, as: UTF16.self), reading: String(decoding: reading ?? Array(units[..<length]), as: UTF16.self),
+                readingLength: length, kind: kind)
             // The same text is not worth offering twice, whatever its kind
             var key = candidate
             key.kind = .conversion
@@ -166,8 +173,14 @@ public final class Converter {
             conversionsBeforeSymbols += 1
         }
         let earlySymbols = isSymbol ? symbols.texts.count : min(symbols.commonCount, 5)
+        let predictions = predicts ? predictions(for: units, best: paths.first) : (user: [], dictionary: [])
+        for path in paths.prefix(1) { add(path.text, length: units.count) }
+        // Ahead of the other conversions when it is likelier than they are, as when the typed part is no word by itself
+        let likely = predictions.dictionary.filter { paths.count < 2 || $0.cost < paths[1].cost }
+        for word in predictions.user + likely { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
         for path in paths.prefix(conversionsBeforeSymbols) { add(path.text, length: units.count) }
         for symbol in symbols.texts.prefix(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
+        for word in predictions.dictionary { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
         for path in paths.dropFirst(conversionsBeforeSymbols) { add(path.text, length: units.count) }
         // A single word: every way the dictionary writes it
         addWords(length: units.count, add: add)
@@ -181,6 +194,52 @@ public final class Converter {
         add(units, length: units.count, kind: .reading)
         add(units.map(katakana), length: units.count, kind: .reading)
         return candidates
+    }
+
+    private typealias Prediction = (text: [UInt16], reading: [UInt16], cost: Int32)
+
+    /// Words that go on past the reading, or past its last phrase: those of the user, and those of the dictionary
+    private func predictions(for units: [UInt16], best: Path?) -> (user: [Prediction], dictionary: [Prediction]) {
+        // Too many words begin with one character to guess which
+        guard units.count >= 2 else { return ([], []) }
+        let reading = String(decoding: units, as: UTF16.self)
+        var user: [Prediction] = learned.texts(beginningWith: reading).prefix(3).map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
+        user += historyIndex.words(beginningWith: reading, of: learned).prefix(3).map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
+        user += userWords.filter { $0.kind != .shortcut && $0.reading.utf16.count > units.count && $0.reading.hasPrefix(reading) }
+            .prefix(3).map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
+        var seen = Set<[UInt16]>()
+        user = Array(user.filter { seen.insert($0.text).inserted }.prefix(3))
+
+        func words(after before: [UInt16], start: Int, right: UInt16, cost: Int32) -> [Prediction] {
+            guard units.count - start >= 2 else { return [] }
+            return dictionary.words(beginningWith: Array(units[start...]), limit: 5) { left, wordRight in
+                lattice.transitionCost(right: right, left: left, position: start) + lattice.endCost(right: wordRight)
+            }.map { word in
+                let reading = dictionary.reading(ofWord: word.word)
+                var text = before
+                dictionary.appendSurface(ofWord: word.word, reading: reading[...], to: &text)
+                // The more is still to be typed, the less sure it is. Without this, predictions push down the words typed in full
+                return (text, units[..<start] + reading, cost + word.cost + Int32(300 * (start + reading.count - units.count)))
+            }
+        }
+        var predictions = words(after: [], start: 0, right: 0, cost: 0)
+        if predictions.isEmpty, let best {
+            // The last phrase
+            var before: (text: [UInt16], node: Lattice.Node)?
+            var text: [UInt16] = []
+            var previous: Lattice.Node?
+            for index in best.nodes {
+                let node = lattice.nodes[index]
+                if let previous, dictionary.isPhraseBoundary(right: previous.right, left: node.left) { before = (text, previous) }
+                lattice.appendText(of: node, to: &text)
+                previous = node
+            }
+            if let before {
+                predictions = words(
+                    after: before.text, start: Int(before.node.end), right: before.node.right, cost: before.node.pathCost)
+            }
+        }
+        return (user, predictions)
     }
 
     /// The best way to write the reading, leaving out shortcuts, so that the text begins with `prefix`, or nil if the dictionary has none
@@ -225,14 +284,14 @@ public final class Converter {
         return (text, previous.map { Int($0.end) } ?? 0)
     }
 
-    private func addWords(length: Int, add: ([UInt16], Int, Candidate.Kind) -> Void) {
+    private func addWords(length: Int, add: ([UInt16], Int, Candidate.Kind, [UInt16]?) -> Void) {
         let words = lattice.nodes(endingAt: length).map { lattice.nodes[$0] }
             .filter { $0.start == 0 && $0.word != Lattice.Node.passthrough }
             .sorted { $0.pathCost < $1.pathCost }
         for word in words {
             var text: [UInt16] = []
             lattice.appendText(of: word, to: &text)
-            add(text, length, .conversion)
+            add(text, length, .conversion, nil)
         }
     }
 }

@@ -53,6 +53,12 @@ public struct ConversionHistory: Codable, Equatable, Sendable {
         if Self.dropOldest(of: &textTimes, over: 5_000, time: \.self) { texts = texts.filter { textTimes[$0.key] != nil } }
     }
 
+    /// The texts chosen for readings that begin with a reading and go on, the latest first
+    func texts(beginningWith prefix: String) -> [(reading: String, text: String)] {
+        textTimes.filter { $0.key.utf16.count > prefix.utf16.count && $0.key.hasPrefix(prefix) }.sorted { $0.value > $1.value }
+            .compactMap { item in texts[item.key]?.last.map { (item.key, $0) } }
+    }
+
     /// Drops a tenth at a time, so that it is not done at every word
     @discardableResult
     private static func dropOldest<Key, Value>(of items: inout [Key: Value], over limit: Int, time: KeyPath<Value, UInt32>) -> Bool {
@@ -169,6 +175,12 @@ struct HistoryIndex {
                 for before in befores where pairBonus(previous: before.word, word: id) == 0 { previous[id, default: []].append(before) }
             }
         }
+    }
+
+    /// The words learned that begin with a reading and go on, the latest first
+    func words(beginningWith prefix: String, of history: ConversionHistory) -> [Word] {
+        words.filter { $0.key.utf16.count > prefix.utf16.count && $0.key.hasPrefix(prefix) }.flatMap(\.value)
+            .sorted { (history.words[$0]?.time ?? 0, $0.text) > (history.words[$1]?.time ?? 0, $1.text) }
     }
 
     func bonus(of word: Int32) -> Int32 { bonuses[word] ?? 0 }
