@@ -36,6 +36,7 @@ public final class ConversionDictionary: @unchecked Sendable {
     /// The part-of-speech ids for characters that are in no word
     let fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16)
     let userForms: [UserForm]
+    let symbols: SymbolTable
     private let connectionRows: UnsafeBufferPointer<UInt16>
     private let connectionColumns: UnsafeBufferPointer<UInt16>
     private let connectionCosts: UnsafeBufferPointer<Int16>
@@ -83,6 +84,7 @@ public final class ConversionDictionary: @unchecked Sendable {
         guard fallback.count == 3 else { throw LoadError.truncated }
         fallbackPOS = (fallback[0], fallback[1], fallback[2])
         userForms = try UserForm.read(try section(.userForms))
+        symbols = SymbolTable(starts: try section(.symbolStarts), pool: try section(.symbolPool))
         connectionRows = try section(.connectionRows)
         connectionColumns = try section(.connectionColumns)
         connectionCosts = try section(.connectionCosts)

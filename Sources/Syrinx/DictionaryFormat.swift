@@ -6,7 +6,7 @@
 ///     ...section data
 package enum DictionaryFormat {
     package static let magic: UInt32 = 0x3144_5953  // "SYD1"
-    package static let version: UInt32 = 3
+    package static let version: UInt32 = 4
     package static let headerSize = 8 + Section.allCases.count * 16
 
     package enum Section: Int, CaseIterable {
@@ -34,6 +34,10 @@ package enum DictionaryFormat {
         /// The forms of the words the user registers, for each: the kind (UserWordKind), the character the word ends with when
         /// it inflects (0: it does not), the part-of-speech id, and the length and UTF-16 units of what replaces that character
         case userForms
+        /// The symbols by reading. symbolStarts: where each reading's entry starts in symbolPool, in order of the readings.
+        /// An entry: the reading, how many symbols, how many of them are not rare, then each of them, the best first. Texts are a length, then that many UTF-16 units
+        case symbolStarts
+        case symbolPool
         /// The connection costs: right id → row, left id → column, rows × columns
         case connectionRows
         case connectionColumns

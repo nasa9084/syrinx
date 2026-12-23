@@ -33,6 +33,7 @@ public struct MozcSource {
             unknown: id("名詞,一般,*,*,*,*,*"), number: id("名詞,数,アラビア数字,*,*,*,*"), symbol: id("記号,一般,*,*,*,*,*")
         )
         builder.userForms = try userForms(features: features)
+        builder.symbols = try symbols()
         (builder.startPenalties, builder.endPenalties) = try penalties(features: features)
         builder.isPhraseBoundary = try boundaryRules(features: features)
         return builder
@@ -93,6 +94,53 @@ public struct MozcSource {
             }
         }
         return words
+    }
+
+    // MARK: - Symbols
+
+    /// symbol.tsv: "part of speech, symbol, readings separated by spaces, description, ...", in the order Mozc offers them
+    private func symbols() throws -> [(reading: String, text: String, isRare: Bool)] {
+        // Mozc's order goes by the first character: first as listed in ordering_rule.txt, then as in sorting_map.tsv
+        var order: [String: Int] = [:]
+        // A lone # is a symbol, not a comment
+        for line in try lines("symbol/ordering_rule.txt") where !line.hasPrefix("#") || line == "#" {
+            if order[line] == nil { order[line] = order.count }
+        }
+        for fields in try rules("rules/sorting_map.tsv") {
+            guard fields.count >= 2, let code = UInt32(fields[1].dropFirst(2), radix: 16), let scalar = Unicode.Scalar(code)
+            else { continue }
+            if order[String(scalar)] == nil { order[String(scalar)] = order.count }
+        }
+        // Few look for these, and they have many of the readings that others also have
+        let rare = ["変体仮名", "濁点付き仮名", "鼻濁音", "アイヌ語カナ", "ヒエログリフ"]
+
+        var symbols: [(text: String, readings: [String], order: Int)] = []
+        for line in try lines("symbol/symbol.tsv").dropFirst() where !line.hasPrefix("# ") {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 3, let first = fields[1].unicodeScalars.first else { continue }
+            let isRare = fields.count > 3 && rare.contains { fields[3].contains($0) }
+            symbols.append(
+                (fields[1], fields[2].split(separator: " ").map(String.init), isRare ? .max : order[String(first)] ?? .max - 1))
+        }
+        let sorted = symbols.enumerated().sorted { ($0.element.order, $0.offset) < ($1.element.order, $1.offset) }.map(\.element)
+        return sorted.flatMap { symbol in
+            symbol.readings.flatMap { reading in
+                ([symbol.text] + [Self.inOtherWidth(symbol.text)].compactMap { $0 }).map { (reading, $0, symbol.order == .max) }
+            }
+        }
+    }
+
+    /// ！ for ! and ! for ！, or nil if the symbol does not come in two widths. Letters and digits do not count
+    private static func inOtherWidth(_ text: String) -> String? {
+        func isSign(_ unit: UInt16) -> Bool {
+            (0x21...0x7E).contains(unit) && !(UnicodeScalar(UInt8(unit)).properties.isAlphabetic || (0x30...0x39).contains(unit))
+        }
+        let units = Array(text.utf16)
+        if units.allSatisfy(isSign) { return String(decoding: units.map { $0 + 0xFEE0 }, as: UTF16.self) }
+        if units.allSatisfy({ (0xFF01...0xFF5E).contains($0) && isSign($0 - 0xFEE0) }) {
+            return String(decoding: units.map { $0 - 0xFEE0 }, as: UTF16.self)
+        }
+        return nil
     }
 
     // MARK: - Words of the user
