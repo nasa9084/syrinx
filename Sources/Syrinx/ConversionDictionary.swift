@@ -98,6 +98,12 @@ public final class ConversionDictionary: @unchecked Sendable {
         self.file = file
     }
 
+    /// Ask the system to read the file into memory ahead of use. Without it, the first conversions wait for storage each time
+    /// they touch a new part of the dictionary. May itself wait for storage, so call it away from the main thread
+    public func prefetch() {
+        file.prefetch()
+    }
+
     // MARK: - Readings
 
     /// The start of every reading
@@ -177,8 +183,10 @@ public final class ConversionDictionary: @unchecked Sendable {
 private final class MappedFile {
     let start: UnsafeRawPointer
     let count: Int
+    private let path: String
 
     init(path: String) throws {
+        self.path = path
         let descriptor = open(path, O_RDONLY)
         guard descriptor >= 0 else { throw ConversionDictionary.LoadError.unreadable(errno) }
         defer { close(descriptor) }
@@ -190,6 +198,17 @@ private final class MappedFile {
             throw ConversionDictionary.LoadError.unreadable(errno)
         }
         start = UnsafeRawPointer(address)
+    }
+
+    /// Reads the whole file, which leaves it in the system's cache, where the mapping finds it. The system may ignore a mere
+    /// advice (madvise)
+    func prefetch() {
+        let descriptor = open(path, O_RDONLY)
+        guard descriptor >= 0 else { return }
+        defer { close(descriptor) }
+        withUnsafeTemporaryAllocation(byteCount: 1 << 18, alignment: 16) { buffer in
+            while read(descriptor, buffer.baseAddress, buffer.count) > 0 {}
+        }
     }
 
     deinit { munmap(UnsafeMutableRawPointer(mutating: start), count) }

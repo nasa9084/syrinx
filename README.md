@@ -19,6 +19,7 @@ swift test
 
 ```swift
 let dictionary = try ConversionDictionary(contentsOf: url)
+dictionary.prefetch()  // 任意。最初の変換が、ストレージの読み込みを待たなくなる。メインスレッドの外で呼ぶ
 let converter = Converter(dictionary: dictionary)
 converter.candidates(for: "はしをわたる")
 converter.bestText(for: "はしをわたる", beginningWith: "端")
