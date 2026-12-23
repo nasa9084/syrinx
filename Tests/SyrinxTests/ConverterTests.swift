@@ -1,0 +1,125 @@
+import SyrinxDictionaryCompiler
+import Foundation
+import Testing
+
+@testable import Syrinx
+
+/// A small made-up dictionary: 1 is a noun, 2 a particle, 3 a verb
+private func makeDictionary() throws -> ConversionDictionary {
+    let count = 4
+    var connection = [Int16](repeating: 1000, count: count * count)
+    connection[1 * count + 2] = 0  // noun → particle
+    connection[2 * count + 3] = 0  // particle → verb
+    var builder = DictionaryBuilder(posCount: count, connection: connection)
+    func add(_ reading: String, _ surface: String, _ pos: UInt16, _ cost: Int) {
+        builder.words.append(.init(reading: reading, surface: surface, left: pos, right: pos, cost: cost))
+    }
+    add("はし", "橋", 1, 100)
+    add("はし", "箸", 1, 200)
+    add("はし", "端", 1, 300)
+    add("は", "歯", 1, 500)
+    add("は", "は", 2, 0)
+    add("を", "を", 2, 0)
+    add("わたる", "渡る", 3, 100)
+    add("わたる", "ワタル", 1, 150)
+    builder.fallbackPOS = (1, 1, 1)
+    builder.startPenalties[2] = 3000
+    builder.isPhraseBoundary = { right, left in right == 2 && left != 2 }
+
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try builder.build().write(to: url)
+    // The mapping stays valid after the file is unlinked
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try ConversionDictionary(contentsOf: url)
+}
+
+struct ConverterTests {
+    let dictionary: ConversionDictionary
+
+    init() throws { dictionary = try makeDictionary() }
+
+    @Test func convertsAPhrase() {
+        #expect(Converter(dictionary: dictionary).candidates(for: "はしをわたる").first?.text == "橋を渡る")
+    }
+
+    @Test func offersOtherWaysToWriteAWordInOrder() {
+        let texts = Converter(dictionary: dictionary).candidates(for: "はし").map(\.text)
+        #expect(Array(texts.prefix(3)) == ["橋", "箸", "端"])
+        #expect(texts.suffix(2) == ["はし", "ハシ"])
+        #expect(Set(texts).count == texts.count)
+    }
+
+    @Test func offersTheFirstPhraseWithItsLength() {
+        let candidates = Converter(dictionary: dictionary).candidates(for: "はしをわたる")
+        #expect(candidates.contains(Candidate(text: "橋を", readingLength: 3, kind: .conversion)))
+        #expect(Converter(dictionary: dictionary).phrases(for: "はしをわたる") == ["橋を", "渡る"])
+    }
+
+    @Test func keepsTheBeginningTheCallerChose() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.bestText(for: "はしをわたる", beginningWith: "箸") == "箸を渡る")
+        #expect(converter.bestText(for: "はしをわたる", beginningWith: "端をワ") == "端をワタル")
+        #expect(converter.bestText(for: "はしをわたる") == "橋を渡る")
+        #expect(converter.bestText(for: "はしをわたる", beginningWith: "川") == nil)
+        #expect(converter.bestText(for: "はし", beginningWith: "橋を") == nil)
+    }
+
+    @Test func typingAndDeletingGiveTheSameAsStartingOver() {
+        let converter = Converter(dictionary: dictionary)
+        for reading in ["は", "はし", "はしを", "はしをわ", "はしを", "はしをわたる", "はしわたる", "わたる", "", "はし"] {
+            #expect(converter.candidates(for: reading) == Converter(dictionary: dictionary).candidates(for: reading))
+        }
+    }
+
+    @Test func passesOtherCharactersThrough() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.candidates(for: "はしは12km").first?.text == "橋は12km")
+        #expect(converter.candidates(for: "😀").first?.text == "😀")
+        #expect(converter.candidates(for: "ぬ").first?.text == "ぬ")
+        #expect(converter.candidates(for: "").isEmpty)
+    }
+
+    @Test func rejectsFilesThatAreNotDictionaries() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("not a dictionary".utf8).write(to: url)
+        #expect(throws: ConversionDictionary.LoadError.self) { try ConversionDictionary(contentsOf: url) }
+    }
+}
+
+struct TrieTests {
+    /// Every reading is found with its own words, and nothing else is
+    @Test func findsExactlyTheReadingsPutIn() throws {
+        var generator = SystemRandomNumberGenerator()
+        let kana = Array("あいうえおかきくけこーが")
+        var readings: Set<String> = []
+        while readings.count < 2000 {
+            readings.insert(String((0..<Int.random(in: 1...6, using: &generator)).map { _ in kana.randomElement(using: &generator)! }))
+        }
+        var builder = DictionaryBuilder(posCount: 1, connection: [0])
+        builder.words = readings.map { .init(reading: $0, surface: "<\($0)>", left: 0, right: 0, cost: 0) }
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try builder.build().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let dictionary = try ConversionDictionary(contentsOf: url)
+
+        func surfaces(of reading: String) -> [String] {
+            var node = ConversionDictionary.root
+            for unit in reading.utf16 {
+                guard let child = dictionary.child(of: node, code: KanaCode.encode(unit)) else { return [] }
+                node = child
+            }
+            guard let words = dictionary.words(at: node) else { return [] }
+            return (words.start..<words.end).map { word in
+                var text: [UInt16] = []
+                dictionary.appendSurface(ofWord: word, reading: [], to: &text)
+                return String(decoding: text, as: UTF16.self)
+            }
+        }
+        for reading in readings { #expect(surfaces(of: reading) == ["<\(reading)>"]) }
+        for _ in 0..<2000 {
+            let reading = String((0..<4).map { _ in kana.randomElement(using: &generator)! })
+            #expect(surfaces(of: reading).isEmpty == !readings.contains(reading))
+        }
+    }
+}

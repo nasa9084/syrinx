@@ -1,0 +1,43 @@
+import Foundation
+import Syrinx
+
+// Reads readings from standard input, one per line, and writes the candidates for each on a line, separated by tabs.
+// With --phrases, writes the best conversion cut into phrases.
+// With --prefix, each line is a reading, a tab and how the text must begin. Writes the best text, or nothing.
+// With --time, types each reading one character at a time instead and reports how long each character took.
+guard CommandLine.arguments.count >= 2 else {
+    FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix]\n".utf8))
+    exit(64)
+}
+let dictionary = try ConversionDictionary(contentsOf: URL(filePath: CommandLine.arguments[1]))
+let mode = CommandLine.arguments.dropFirst(2).first
+
+if mode == "--time" {
+    var times: [Double] = []
+    while let line = readLine() {
+        let converter = Converter(dictionary: dictionary)
+        for length in 1...max(line.count, 1) {
+            let reading = String(line.prefix(length))
+            let start = ContinuousClock.now
+            _ = converter.candidates(for: reading)
+            times.append((ContinuousClock.now - start) / .milliseconds(1))
+        }
+    }
+    times.sort()
+    func at(_ ratio: Double) -> String { String(format: "%.2f", times[Int(Double(times.count - 1) * ratio)]) }
+    print("keys \(times.count)  median \(at(0.5)) ms  p95 \(at(0.95)) ms  p99 \(at(0.99)) ms  max \(at(1)) ms")
+} else {
+    let converter = Converter(dictionary: dictionary)
+    while let line = readLine() {
+        if mode == "--phrases" {
+            print(converter.phrases(for: line).joined(separator: "|"))
+        } else if mode == "--prefix" {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            print(converter.bestText(for: fields[0], beginningWith: fields.count > 1 ? fields[1] : "") ?? "")
+            fflush(nil)
+        } else {
+            let whole = converter.candidates(for: line).filter { $0.readingLength == line.utf16.count }
+            print(whole.map(\.text).joined(separator: "\t"))
+        }
+    }
+}
