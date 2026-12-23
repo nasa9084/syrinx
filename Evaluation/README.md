@@ -1,0 +1,24 @@
+# 採点
+
+`Evaluation/run.sh` を実行すると、辞書と問題の取得から採点まで行う。CIでも同じものを動かす。
+
+問題は1行に「読み、正解（`|`区切り）、前の文」をタブで区切って書く。
+
+| 問題 | 中身 | 作り方 |
+|---|---|---|
+| `everyday.tsv` | 普段の会話や仕事の文60問。Claudeが、変換結果を見る前に作った | そのまま使う |
+| `tatoeba.tsv` | 日常文1000問。Tatoebaの文のうち、ふりがなを人が確かめたもの（CC BY 2.0 FR） | `python3 prepare_public.py tatoeba …` |
+| `rohan.tsv` | 難しい語の多い書き言葉300問。ROHANコーパスの文（CC0） | `python3 prepare_public.py rohan …` |
+| AJIMEE-Bench | Wikipediaの文200問（CC BY-SA 3.0なので、ここには置かない） | `python3 prepare.py ajimee evaluation_items.json` |
+| Mozcの回帰テスト | Mozcの開発で直した例。Mozcの辞書に有利なので、エンジン同士の比較には使わない | `python3 prepare.py mozc evaluation.tsv` |
+
+```sh
+cut -f1 ajimee.tsv | syrinx-convert mozc.syrinxdict > own.tsv
+python3 score.py ajimee.tsv own.tsv --errors --spelling
+```
+
+`--spelling` を付けると、「下さい」と「ください」、「私達」と「私たち」のような表記の違いを正解に数える（SudachiPyの正規化を使う）。公開データは表記が書き手によって違うので、エンジンの比較にはこちらを使う。まれに別の語（「一目」と「人目」）も同じとみなされる。
+
+`run_mozc.py` はUbuntuのmozc_emacs_helper、`run_azookey.py` はazooKeyのCliToolで同じ問題を変換する。
+
+azooKeyのCliToolの`evaluate`は`requestQuery = .完全一致`を指定していて、Zenzaiが選んだ候補が先頭に来ない。Zenzaiを採点するときは、この行を外してビルドする。

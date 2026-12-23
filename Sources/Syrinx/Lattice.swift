@@ -1,0 +1,166 @@
+/// The words that can make up a reading, arranged by where they end.
+///
+/// A column holds the words ending at one position and the cheapest way to reach each of them. It depends only on the
+/// characters before that position, so typing a character adds one column and deleting one drops the last column.
+struct Lattice {
+    struct Node {
+        /// The word covers reading[start..<end]
+        var start: Int32
+        var end: Int32
+        /// The word in the dictionary, or `passthrough` for characters used as they are
+        var word: Int32
+        var left: UInt16
+        var right: UInt16
+        var wordCost: Int32
+        /// The cost of the cheapest path from the start of the text through this word
+        var pathCost: Int32
+        /// The word before this one on that path, or -1 at the start of the text
+        var previous: Int32
+
+        static let passthrough: Int32 = -1
+    }
+
+    private struct Cursor {
+        var start: Int32
+        var node: UInt32
+    }
+
+    /// The cheapest word with each right id among those ending at a position: all that the next words need to know
+    private struct Exit {
+        var right: UInt16
+        var cost: Int32
+        var node: Int32
+    }
+
+    private struct Column {
+        var nodeEnd: Int
+        /// The words that started earlier and may still go on past this position
+        var cursors: [Cursor]
+        var exits: [Exit] = []
+        /// For each left id, the cheapest exit to it (filled in when first asked for)
+        var entries: [UInt16: (cost: Int32, node: Int32)] = [:]
+    }
+
+    let dictionary: ConversionDictionary
+    private(set) var reading: [UInt16] = []
+    private(set) var nodes: [Node] = []
+    private var columns: [Column]
+
+    init(dictionary: ConversionDictionary) {
+        self.dictionary = dictionary
+        columns = [Column(nodeEnd: 0, cursors: [], exits: [Exit(right: 0, cost: 0, node: -1)])]
+    }
+
+    /// Change the reading, keeping the columns for the part that is the same
+    mutating func setReading(_ new: [UInt16]) {
+        let common = zip(reading, new).prefix { $0 == $1 }.count
+        if common < reading.count {
+            reading.removeSubrange(common...)
+            columns.removeSubrange((common + 1)...)
+            nodes.removeSubrange(columns[common].nodeEnd...)
+        }
+        for unit in new[common...] { append(unit) }
+    }
+
+    /// The indexes of the words ending at a position
+    func nodes(endingAt end: Int) -> Range<Int> {
+        end == 0 ? 0..<0 : columns[end - 1].nodeEnd..<columns[end].nodeEnd
+    }
+
+    private mutating func append(_ unit: UInt16) {
+        let end = reading.count + 1
+        reading.append(unit)
+        let code = KanaCode.encode(unit)
+
+        var cursors: [Cursor] = []
+        for cursor in columns[end - 1].cursors + [Cursor(start: Int32(end - 1), node: ConversionDictionary.root)] {
+            guard let node = dictionary.child(of: cursor.node, code: code) else { continue }
+            cursors.append(Cursor(start: cursor.start, node: node))
+            guard let words = dictionary.words(at: node) else { continue }
+            for word in words.start..<words.end {
+                add(
+                    start: Int(cursor.start), end: end, word: Int32(word), left: dictionary.leftID(ofWord: word),
+                    right: dictionary.rightID(ofWord: word), cost: dictionary.cost(ofWord: word))
+            }
+        }
+        addPassthrough(end: end)
+
+        var best: [UInt16: Exit] = [:]
+        for index in columns[end - 1].nodeEnd..<nodes.count {
+            let node = nodes[index]
+            if let exit = best[node.right], exit.cost <= node.pathCost { continue }
+            best[node.right] = Exit(right: node.right, cost: node.pathCost, node: Int32(index))
+        }
+        columns.append(Column(nodeEnd: nodes.count, cursors: cursors, exits: best.values.sorted { $0.cost < $1.cost }))
+    }
+
+    private mutating func add(start: Int, end: Int, word: Int32, left: UInt16, right: UInt16, cost: Int32) {
+        let entry = entry(at: start, left: left)
+        nodes.append(
+            Node(
+                start: Int32(start), end: Int32(end), word: word, left: left, right: right, wordCost: cost,
+                pathCost: entry.cost + cost, previous: entry.node))
+    }
+
+    /// The cheapest way to start a word with `left` at a position
+    private mutating func entry(at position: Int, left: UInt16) -> (cost: Int32, node: Int32) {
+        if let entry = columns[position].entries[left] { return entry }
+        var best: (cost: Int32, node: Int32) = (.max, -1)
+        for exit in columns[position].exits {
+            let cost = exit.cost + transitionCost(right: exit.right, left: left, position: position)
+            if cost < best.cost { best = (cost, exit.node) }
+        }
+        columns[position].entries[left] = best
+        return best
+    }
+
+    /// The cost between two words that meet at a position
+    func transitionCost(right: UInt16, left: UInt16, position: Int) -> Int32 {
+        let cost = dictionary.connectionCost(right: right, left: left)
+        return position == 0 ? cost + dictionary.startPenalty(left: left) : cost
+    }
+
+    /// The cost of ending the text after a word
+    func endCost(right: UInt16) -> Int32 {
+        dictionary.connectionCost(right: right, left: 0) + dictionary.endPenalty(right: right)
+    }
+
+    // MARK: - Characters used as they are
+
+    private enum CharacterClass {
+        case number, latin, kana, symbol
+
+        init(_ unit: UInt16) {
+            switch unit {
+            case 0x30...0x39, 0xFF10...0xFF19: self = .number
+            case 0x41...0x5A, 0x61...0x7A, 0xFF21...0xFF3A, 0xFF41...0xFF5A: self = .latin
+            case 0x3041...0x3096, 0x30A1...0x30FC, 0x4E00...0x9FFF: self = .kana
+            default: self = .symbol
+            }
+        }
+    }
+
+    private mutating func addPassthrough(end: Int) {
+        let kind = CharacterClass(reading[end - 1])
+        let fallback = dictionary.fallbackPOS
+        let pos = kind == .number ? fallback.number : kind == .symbol ? fallback.symbol : fallback.unknown
+        // Digits and letters are one word as far as they go. The rest go one by one
+        var start = end - 1
+        if kind == .number || kind == .latin {
+            while start > 0, CharacterClass(reading[start - 1]) == kind { start -= 1 }
+        }
+        let cost: Int32 = kind == .kana ? 20_000 : 3_000
+        add(start: start, end: end, word: Node.passthrough, left: pos, right: pos, cost: cost)
+    }
+
+    // MARK: - Text
+
+    func appendText(of node: Node, to text: inout [UInt16]) {
+        let part = reading[Int(node.start)..<Int(node.end)]
+        if node.word == Node.passthrough {
+            text.append(contentsOf: part)
+        } else {
+            dictionary.appendSurface(ofWord: Int(node.word), reading: part, to: &text)
+        }
+    }
+}
