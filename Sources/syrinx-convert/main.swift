@@ -2,10 +2,11 @@ import Foundation
 import Syrinx
 
 // Reads readings from standard input, one per line, and writes the candidates for each on a line, separated by tabs.
+// A line can also have a tab and the text before the reading.
 // With --phrases, writes the best conversion cut into phrases.
 // With --prefix, each line is a reading, a tab and how the text must begin. Writes the best text, or nothing.
 // With --user and a file of "reading, tab, text" lines (then a tab and the kind, unless it is a noun), also uses those words.
-// With --learn, each line is a reading, a tab and the text to choose. Learns it after writing the candidates.
+// With --learn, each line is a reading, a tab and the text to choose (then a tab and the text before). Learns it after writing the candidates.
 // With --predict, also offers words that go on past the reading.
 // With --time, types each reading one character at a time instead and reports how long each character took.
 guard CommandLine.arguments.count >= 2 else {
@@ -56,11 +57,14 @@ if mode == "--time" {
             fflush(nil)
         } else if mode == "--learn" {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            let whole = converter.candidates(for: fields[0]).filter { $0.readingLength == fields[0].utf16.count }
+            let context = fields.count > 2 ? fields[2] : ""
+            let whole = converter.candidates(for: fields[0], after: context).filter { $0.readingLength == fields[0].utf16.count }
             print(whole.map(\.text).joined(separator: "\t"))
-            if fields.count > 1, !fields[1].isEmpty { converter.learn(fields[1], for: fields[0]) }
+            if fields.count > 1, !fields[1].isEmpty { converter.learn(fields[1], for: fields[0], after: context) }
         } else {
-            let whole = converter.candidates(for: line, predicts: mode == "--predict").filter { $0.readingLength == line.utf16.count }
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            let whole = converter.candidates(for: fields.first ?? "", after: fields.count > 1 ? fields[1] : "", predicts: mode == "--predict")
+                .filter { $0.readingLength == fields[0].utf16.count }
             print(whole.map(\.text).joined(separator: "\t"))
         }
     }

@@ -54,6 +54,8 @@ struct Lattice {
     let history: HistoryIndex
     /// The text before the reading
     let context: [UInt16]
+    /// How much of the text before the reading matters
+    static let contextLength = 20
     private(set) var reading: [UInt16] = []
     private(set) var nodes: [Node] = []
     private var columns: [Column]

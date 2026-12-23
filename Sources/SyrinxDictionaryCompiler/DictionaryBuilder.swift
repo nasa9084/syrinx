@@ -31,6 +31,8 @@ public struct DictionaryBuilder {
     package var userForms: [UserForm] = []
     /// Symbols and their readings, the best first and the rare last
     public var symbols: [(reading: String, text: String, isRare: Bool)] = []
+    /// Which words go together: the key and the weight of each feature (WordPairs)
+    public var wordPairs: [(key: UInt32, weight: Int8)] = []
     /// Whether a phrase ends between a word with the right id and one with the left id
     public var isPhraseBoundary: (_ right: Int, _ left: Int) -> Bool = { _, _ in false }
 
@@ -163,6 +165,11 @@ public struct DictionaryBuilder {
         set(.boundaryRows, boundary.rows)
         set(.boundaryColumns, boundary.columns)
         set(.boundaryFlags, boundary.values)
+
+        let features = wordPairs.sorted { $0.key < $1.key }
+        set(.pairKeys, features.map(\.key))
+        set(.pairWeights, features.map(\.weight))
+        set(.pairStarts, features.isEmpty ? [] : WordPairs.starts(of: features.map(\.key)))
 
         var file = Data()
         func append(_ value: some FixedWidthInteger) {

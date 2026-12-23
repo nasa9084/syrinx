@@ -6,7 +6,7 @@
 ///     ...section data
 package enum DictionaryFormat {
     package static let magic: UInt32 = 0x3144_5953  // "SYD1"
-    package static let version: UInt32 = 4
+    package static let version: UInt32 = 5
     package static let headerSize = 8 + Section.allCases.count * 16
 
     package enum Section: Int, CaseIterable {
@@ -49,6 +49,11 @@ package enum DictionaryFormat {
         case boundaryRows
         case boundaryColumns
         case boundaryFlags
+        /// Which words go together (WordPairs): the keys, ascending, their weights, and where the keys with each value of their
+        /// upper bits start (one more at the end). All empty in a dictionary without them
+        case pairKeys
+        case pairWeights
+        case pairStarts
     }
 
     /// Values of wordSurfaces for words written as their reading, so that they take no room in the pool

@@ -5,6 +5,7 @@ Swiftだけで書いた、かな漢字変換エンジン。iOSのキーボード
 - 読みを渡すと候補を返す。前の変換との差分だけを計算する
 - 書き出しを指定して変換し直せる（言語モデルと組み合わせるため）
 - 打ちかけの読みから、続きの語を予測する
+- 前後の語との組み合わせを見て、同じ読みの語を選ぶ（「雪が降る」と「手を振る」）
 - 選んだ単語と、直前の単語との組を学習する
 - 辞書は1つのファイルにまとめ、メモリに割り当てて読む
 
@@ -14,7 +15,7 @@ Swiftだけで書いた、かな漢字変換エンジン。iOSのキーボード
 
 ```sh
 # Mozcのソースの src/data から辞書を作る
-swift run -c release syrinx-dictc <mozc>/src/data mozc.syrinxdict
+swift run -c release syrinx-dictc <mozc>/src/data mozc.syrinxdict Training/pairs.bin
 echo きょうはいいてんきですね | swift run -c release syrinx-convert mozc.syrinxdict
 swift test
 ```
@@ -24,6 +25,7 @@ let dictionary = try ConversionDictionary(contentsOf: url)
 dictionary.prefetch()  // 任意。最初の変換が、ストレージの読み込みを待たなくなる。メインスレッドの外で呼ぶ
 let converter = Converter(dictionary: dictionary)
 converter.candidates(for: "はしをわたる")
+converter.candidates(for: "しか", after: "それ")  // 前にある文を渡すと、続きに合う候補を先に出す
 converter.candidates(for: "ありが", predicts: true)  // 予測変換。まだ打っていない読みまで含む語（ありがとう）も出す
 converter.bestText(for: "はしをわたる", beginningWith: "端")
 converter.userWords = [
@@ -42,6 +44,6 @@ let saved = try JSONEncoder().encode(converter.history)  // 次の起動時に c
 
 ## 辞書のライセンス
 
-コードにMozcのデータは含まない。Mozcのデータから作った辞書を配るときは、Mozc（BSD-3-Clause）と、`src/data/dictionary_oss/README.txt` にあるIPAdicとICOTの条件文を必ず付ける。Releasesの辞書には、その文を `LICENSE-dictionary.txt` として付けている。
+コードにMozcのデータは含まない。Mozcのデータから作った辞書を配るときは、Mozc（BSD-3-Clause）と、`src/data/dictionary_oss/README.txt` にあるIPAdicとICOTの条件文を必ず付ける。語の組み合わせの重み（[Training](Training/README.md)）は、TatoebaとWikipediaの文から学んだもの。Releasesの辞書には、これらの文を `LICENSE-dictionary.txt` として付けている。
 
 このリポジトリのコードはMIT License。

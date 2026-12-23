@@ -5,7 +5,7 @@ import Testing
 @testable import Syrinx
 
 /// A small made-up dictionary: 1 is a noun, 2 a particle, 3 a verb
-private func makeDictionary() throws -> ConversionDictionary {
+private func makeDictionary(pairs: [(key: UInt32, weight: Int8)] = []) throws -> ConversionDictionary {
     let count = 4
     var connection = [Int16](repeating: 1000, count: count * count)
     connection[1 * count + 2] = 0  // noun → particle
@@ -30,6 +30,7 @@ private func makeDictionary() throws -> ConversionDictionary {
     ]
     builder.symbols = [("、", "、", false), ("、", "，", false), ("はし", "◇", false), ("!", "‼", false), ("を", "𛂜", true)]
     builder.startPenalties[2] = 3000
+    builder.wordPairs = pairs
     builder.isPhraseBoundary = { right, left in right == 2 && left != 2 }
 
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -46,6 +47,37 @@ struct ConverterTests {
 
     @Test func convertsAPhrase() {
         #expect(Converter(dictionary: dictionary).candidates(for: "はしをわたる").first?.text == "橋を渡る")
+    }
+
+    /// The features of a text that another one does not have
+    private func features(of text: String, not other: String, after context: String = "") -> [(key: UInt32, weight: Int8)] {
+        func keys(_ text: String) -> Set<UInt32> {
+            var keys = Set<UInt32>()
+            WordPairs.forEachFeature(of: Array(text.utf16), after: Array(context.utf16)) { keys.insert($0) }
+            return keys
+        }
+        return keys(text).subtracting(keys(other)).map { ($0, 20) }
+    }
+
+    @Test func prefersWordsThatGoTogether() throws {
+        let converter = Converter(dictionary: try makeDictionary(pairs: features(of: "端を渡る", not: "橋を渡る")))
+        #expect(converter.candidates(for: "はしをわたる").first?.text == "端を渡る")
+        #expect(converter.bestText(for: "はしをわたる") == "端を渡る")
+    }
+
+    @Test func prefersWordsThatGoWithTheTextBefore() throws {
+        let alone = Set(features(of: "箸", not: "橋").map(\.key))
+        let pairs = features(of: "箸", not: "橋", after: "皿と").filter { !alone.contains($0.key) }
+        let converter = Converter(dictionary: try makeDictionary(pairs: pairs))
+        #expect(converter.candidates(for: "はし", after: "皿と").first?.text == "箸")
+        #expect(converter.candidates(for: "はし").first?.text == "橋")
+    }
+
+    @Test func readsTheWordPairsItWrote() throws {
+        let read = try WordPairFile.read(WordPairFile.write([(0xFFFF_FFFF, -127), (7, 3)]))
+        #expect(read.map(\.key) == [7, 0xFFFF_FFFF])
+        #expect(read.map(\.weight) == [3, -127])
+        #expect(throws: WordPairFile.ReadError.self) { try WordPairFile.read(Data(count: 4)) }
     }
 
     @Test func offersOtherWaysToWriteAWordInOrder() {

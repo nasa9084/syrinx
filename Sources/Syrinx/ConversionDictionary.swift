@@ -37,6 +37,7 @@ public final class ConversionDictionary: @unchecked Sendable {
     let fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16)
     let userForms: [UserForm]
     let symbols: SymbolTable
+    let wordPairs: WordPairs
     private let connectionRows: UnsafeBufferPointer<UInt16>
     private let connectionColumns: UnsafeBufferPointer<UInt16>
     private let connectionCosts: UnsafeBufferPointer<Int16>
@@ -85,6 +86,11 @@ public final class ConversionDictionary: @unchecked Sendable {
         fallbackPOS = (fallback[0], fallback[1], fallback[2])
         userForms = try UserForm.read(try section(.userForms))
         symbols = SymbolTable(starts: try section(.symbolStarts), pool: try section(.symbolPool))
+        wordPairs = WordPairs(
+            keys: try section(.pairKeys), weights: try section(.pairWeights), starts: try section(.pairStarts))
+        guard wordPairs.weights.count == wordPairs.keys.count,
+            wordPairs.keys.isEmpty || wordPairs.starts.count == 1 << WordPairs.bucketBits + 1
+        else { throw LoadError.truncated }
         connectionRows = try section(.connectionRows)
         connectionColumns = try section(.connectionColumns)
         connectionCosts = try section(.connectionCosts)
