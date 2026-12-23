@@ -1,0 +1,153 @@
+/// Which words go together, learned from sentences (Training/README.md): 雪 with 降る, not with 振る.
+///
+/// Works on the text alone. It is cut into runs: a run of kanji or of katakana and the hiragana after it, which hold the
+/// particle or the ending. A feature is a run with what is around it, and has a weight if it told right from wrong
+/// conversions in training.
+package struct WordPairs {
+    /// The keys of the features, ascending, and their weights in units of `unit`
+    let keys: UnsafeBufferPointer<UInt32>
+    let weights: UnsafeBufferPointer<Int8>
+    /// Where the keys with each value of their upper bits start (one more at the end)
+    let starts: UnsafeBufferPointer<UInt32>
+
+    package static let bucketBits = 14
+    /// How much of the text before counts as around the reading
+    private static let contextLength = 20
+    /// The cost a weight of 1 stands for
+    package static let unit: Int32 = 25
+
+    /// `starts` for some ascending keys
+    package static func starts(of keys: [UInt32]) -> [UInt32] {
+        var starts = [UInt32](repeating: 0, count: 1 << bucketBits + 1)
+        for key in keys { starts[Int(key >> (32 - UInt32(bucketBits))) + 1] += 1 }
+        for index in 1..<starts.count { starts[index] += starts[index - 1] }
+        return starts
+    }
+
+    /// How much cheaper the features make `text`, coming after `context`
+    func bonus(of text: [UInt16], after context: [UInt16]) -> Int32 {
+        guard !keys.isEmpty else { return 0 }
+        var sum: Int32 = 0
+        Self.forEachFeature(of: text, after: context) { sum += weight(of: $0) }
+        return sum * Self.unit
+    }
+
+    private func weight(of key: UInt32) -> Int32 {
+        let bucket = Int(key >> (32 - UInt32(Self.bucketBits)))
+        var low = Int(starts[bucket])
+        var high = Int(starts[bucket + 1])
+        while low < high {
+            let middle = (low + high) / 2
+            if keys[middle] < key { low = middle + 1 } else { high = middle }
+        }
+        return low < Int(starts[bucket + 1]) && keys[low] == key ? Int32(weights[low]) : 0
+    }
+
+    // MARK: - Features
+
+    private enum Kind: UInt32 {
+        case wordAndKana = 1, wordAndTwoKana, kanaBefore, wordBefore, wordAndKanaBefore, kanaAfterCharacter, kana
+    }
+
+    private enum CharacterClass {
+        case hiragana, katakana, kanji, other, symbol
+
+        init(_ unit: UInt16) {
+            switch unit {
+            case 0x3041...0x309F: self = .hiragana
+            case 0x30A1...0x30FF: self = .katakana
+            case 0x4E00...0x9FFF, 0x3005: self = .kanji
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0xFF10...0xFF19, 0xFF21...0xFF3A, 0xFF41...0xFF5A: self = .other
+            default: self = .symbol
+            }
+        }
+    }
+
+    private struct Run {
+        var word: Range<Int>
+        var kana: Range<Int>
+    }
+
+    /// Calls `body` with the key of each feature that has a character of `text` in it
+    package static func forEachFeature(of text: [UInt16], after context: [UInt16], _ body: (UInt32) -> Void) {
+        let context = Array(context.suffix(contextLength))
+        let units = context + text
+        var runs = [Run(word: 0..<0, kana: 0..<0)]
+        var start = 0
+        while start < units.count {
+            let kind = CharacterClass(units[start])
+            var end = start + 1
+            while end < units.count, CharacterClass(units[end]) == kind { end += 1 }
+            if kind == .hiragana {
+                runs[runs.count - 1].kana = start..<end
+            } else {
+                runs.append(Run(word: start..<end, kana: end..<end))
+            }
+            start = end
+        }
+
+        func key(_ kind: Kind, _ parts: Range<Int>...) -> UInt32 {
+            var hash: UInt64 = 0xCBF2_9CE4_8422_2325 ^ UInt64(kind.rawValue)
+            for part in parts {
+                for index in part { hash = (hash ^ UInt64(units[index])) &* 0x100_0000_01B3 }
+                hash = (hash ^ 0x1_0000) &* 0x100_0000_01B3
+            }
+            hash = (hash ^ hash >> 32) &* 0x9E37_79B9_7F4A_7C15
+            return UInt32(truncatingIfNeeded: hash >> 32)
+        }
+        for index in runs.indices {
+            let (word, kana) = (runs[index].word, runs[index].kana)
+            if !word.isEmpty, word.upperBound > context.count {
+                body(key(.wordAndKana, word, kana.prefix(1)))
+                if kana.count > 1 { body(key(.wordAndTwoKana, word, kana.prefix(2))) }
+                let before = runs[index - 1]
+                // The end of a compound says what it is
+                let beforeWord = before.word.suffix(2)
+                body(key(.kanaBefore, before.kana.isEmpty ? beforeWord : before.kana.suffix(2), word))
+                if !before.word.isEmpty {
+                    body(key(.wordBefore, beforeWord, word))
+                    body(key(.wordAndKanaBefore, beforeWord, before.kana.suffix(2), word))
+                }
+            }
+            if kana.upperBound > context.count, !kana.isEmpty {
+                if kana.count <= 6 { body(key(.kanaAfterCharacter, word.suffix(1), kana)) }
+                body(key(.kana, kana.prefix(6)))
+            }
+        }
+    }
+}
+
+extension Lattice {
+    /// How much cheaper a word is when the text before the reading has it already: people go on about the same things
+    private static let repeatedWordBonus: Int32 = 1_000
+
+    /// The cheapest ways to write the reading (`paths`), put in order with the words that go together and those written before
+    func rankedPaths(limit: Int) -> [Path] {
+        var paths = paths(limit: max(limit, 10))
+        for index in paths.indices {
+            paths[index].cost -= dictionary.wordPairs.bonus(of: paths[index].text, after: context)
+            for node in paths[index].nodes where isInContext(nodes[node]) { paths[index].cost -= Self.repeatedWordBonus }
+        }
+        // Those that cost the same keep their order
+        let order = paths.indices.sorted { (paths[$0].cost, $0) < (paths[$1].cost, $1) }
+        return order.prefix(limit).map { paths[$0] }
+    }
+
+    /// Whether the text before the reading has a word. Words in hiragana are everywhere, so they do not count
+    private func isInContext(_ node: Node) -> Bool {
+        guard node.word != Node.passthrough else { return false }
+        var text: [UInt16] = []
+        appendText(of: node, to: &text)
+        guard context.count >= text.count, text.contains(where: { !(0x3041...0x309F).contains($0) }) else { return false }
+        return (0...context.count - text.count).contains { context[$0..<$0 + text.count].elementsEqual(text) }
+    }
+}
+
+extension ConversionDictionary {
+    /// The cheapest ways to write a reading coming after `context`, without the words that go together. For training them
+    package func unrankedTexts(for reading: String, after context: String, limit: Int) -> [(text: [UInt16], cost: Int32)] {
+        var lattice = Lattice(dictionary: self, context: Array(context.utf16.suffix(Lattice.contextLength)))
+        lattice.setReading(Array(reading.utf16))
+        return lattice.paths(limit: limit).map { ($0.text, $0.cost) }
+    }
+}

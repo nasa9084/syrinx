@@ -16,7 +16,7 @@ work="$(cd "$work" && pwd)"
 cd "$here/.."
 swift build -c release
 bin="$(swift build -c release --show-bin-path)"
-"$bin/syrinx-dictc" "$work/mozc/src/data" "$work/mozc.syrinxdict"
+"$bin/syrinx-dictc" "$work/mozc/src/data" "$work/mozc.syrinxdict" "$here/../Training/pairs.bin"
 python3 "$here/prepare.py" ajimee "$work/ajimee/JWTD_v2/v1/evaluation_items.json" > "$work/ajimee.tsv"
 [ -e "$work/venv" ] || { python3 -m venv "$work/venv"; "$work/venv/bin/pip" install -q sudachipy==0.7.0 sudachidict_core==20261015; }
 for set in everyday tatoeba rohan; do grep -v '^#' "$here/$set.tsv" > "$work/$set.tsv"; done

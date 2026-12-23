@@ -1,0 +1,27 @@
+# 語の組み合わせの学習
+
+「雪が」の後は「振る」より「降る」、のような語の組み合わせの重みを、文から学ぶ。結果の `pairs.bin` は、辞書を作るときに一緒に入れる。
+
+変換エンジンが出した上位20個の候補のうち、元の文と同じものが選ばれるように、特徴ごとの重みを決める（ロジスティック回帰、L1正則化）。特徴は文字列だけから作る。漢字やカタカナの並びと、その後のひらがなを1組にし、前後の組とのつながりを見る（`Sources/Syrinx/WordPairs.swift`）。変換するときは、上位の候補の点数に重みを足して並べ直す。
+
+```sh
+# Evaluation/run.sh を先に動かしておく（ajimee.tsv を使う）
+curl -L https://downloads.tatoeba.org/exports/per_language/jpn/jpn_sentences.tsv.bz2 | bunzip2 > jpn_sentences.tsv
+# https://huggingface.co/datasets/wikimedia/wikipedia の 20231101.ja から、00000 と 00009 の2つ
+python3 Training/prepare.py jpn_sentences.tsv train-00000-of-00015.parquet train-00009-of-00015.parquet \
+  --without Evaluation/{everyday,tatoeba,rohan}.tsv .build/evaluation/ajimee.tsv > examples.tsv
+swift run -c release syrinx-train .build/evaluation/mozc.syrinxdict Training/pairs.bin examples.tsv
+Evaluation/run.sh
+```
+
+- 学習に使う辞書は、`pairs.bin` を入れたものでも入れていないものでもよい。入っている重みは使わない
+- Tatoebaの文はWikipediaより日常の入力に近いので、3回ずつ数える。Wikipediaの文を増やすと、書き言葉の正解率は上がるが、日常の入力では下がった
+- 採点の問題と8文字以上重なる文は、学習に使わない。`tatoeba.tsv` は学習と同じTatoebaの文なので、ほかの問題より高めに出る
+- 特徴を変えたら、必ず学習し直す。前の重みとは合わなくなる
+
+## 出典とライセンス
+
+`pairs.bin` に入っているのは、特徴のハッシュ値と重みだけで、文は入っていない。学習に使った文の出典は次のとおり。
+
+- [Tatoeba](https://tatoeba.org)（CC BY 2.0 FR）
+- [日本語版Wikipedia](https://ja.wikipedia.org)（CC BY-SA）

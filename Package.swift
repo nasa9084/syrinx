@@ -13,6 +13,7 @@ let package = Package(
         .target(name: "Syrinx"),
         .target(name: "SyrinxDictionaryCompiler", dependencies: ["Syrinx"]),
         .executableTarget(name: "syrinx-dictc", dependencies: ["SyrinxDictionaryCompiler"]),
+        .executableTarget(name: "syrinx-train", dependencies: ["Syrinx", "SyrinxDictionaryCompiler"]),
         .executableTarget(name: "syrinx-convert", dependencies: ["Syrinx"]),
         .testTarget(name: "SyrinxTests", dependencies: ["Syrinx", "SyrinxDictionaryCompiler"]),
     ]

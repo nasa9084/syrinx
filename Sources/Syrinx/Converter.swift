@@ -77,7 +77,7 @@ public final class Converter {
 
     private func setReading(_ units: [UInt16], after context: String) {
         // Only the last word before the reading matters
-        let context = Array(context.utf16.suffix(20))
+        let context = Array(context.utf16.suffix(Lattice.contextLength))
         if context != lattice.context {
             lattice = Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex, context: context)
         }
@@ -94,7 +94,7 @@ public final class Converter {
         var phraseWords: [ConversionHistory.Word] = []
         var corrections = Set<ConversionHistory.Word>()
         setReading(units, after: context)
-        let expected = Set((lattice.paths(limit: 1).first?.nodes ?? []).map { [lattice.nodes[$0].start, lattice.nodes[$0].word] })
+        let expected = Set((lattice.rankedPaths(limit: 1).first?.nodes ?? []).map { [lattice.nodes[$0].start, lattice.nodes[$0].word] })
         let path = lattice.path(beginningWith: textUnits).flatMap { $0.text == textUnits ? $0 : nil }
         if textUnits == units.map(katakana), textUnits != units, path?.nodes.count != 1 {
             // In no dictionary as one word. A noun from now on
@@ -159,7 +159,7 @@ public final class Converter {
         }
 
         for text in lattice.userDictionary.shortcuts(for: units) { add(text, length: units.count) }
-        let paths = lattice.paths(limit: limit)
+        let paths = lattice.rankedPaths(limit: limit)
         // What followed the same word before is a better guess than what was chosen last
         if let best = paths.first, historyIndex.pairBonus(context: lattice.context, word: lattice.nodes[best.nodes[0]].word) > 0 {
             add(best.text, length: units.count)
@@ -245,13 +245,14 @@ public final class Converter {
     /// The best way to write the reading, leaving out shortcuts, so that the text begins with `prefix`, or nil if the dictionary has none
     public func bestText(for reading: String, beginningWith prefix: String = "") -> String? {
         setReading(Array(reading.utf16), after: "")
-        return lattice.path(beginningWith: Array(prefix.utf16)).map { String(decoding: $0.text, as: UTF16.self) }
+        let path = prefix.isEmpty ? lattice.rankedPaths(limit: 1).first : lattice.path(beginningWith: Array(prefix.utf16))
+        return path.map { String(decoding: $0.text, as: UTF16.self) }
     }
 
     /// The best conversion cut into phrases (bunsetsu)
     public func phrases(for reading: String) -> [String] {
         setReading(Array(reading.utf16), after: "")
-        guard let path = lattice.paths(limit: 1).first else { return [] }
+        guard let path = lattice.rankedPaths(limit: 1).first else { return [] }
         var phrases: [[UInt16]] = [[]]
         var previous: Lattice.Node?
         for index in path.nodes {

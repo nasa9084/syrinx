@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - "MOZC_COMMIT"
+      - "Training/pairs.bin"
+      - "Sources/Syrinx/WordPairs.swift"
       - "Sources/Syrinx/DictionaryFormat.swift"
       - "Sources/Syrinx/KanaCode.swift"
       - "Sources/SyrinxDictionaryCompiler/**"
@@ -37,9 +39,11 @@ jobs:
         run: |
           mkdir mozc out
           curl -fsSL --retry 3 "https://codeload.github.com/google/mozc/tar.gz/$(cat MOZC_COMMIT)" | tar xz -C mozc --strip-components 1
-          swift run -c release syrinx-dictc mozc/src/data out/mozc.syrinxdict
+          swift run -c release syrinx-dictc mozc/src/data out/mozc.syrinxdict Training/pairs.bin
           {
             echo "mozc.syrinxdict is built from the data of Mozc (https://github.com/google/mozc, commit $(cat MOZC_COMMIT))."
+            echo "The weights for the words that go together were learned from sentences of Tatoeba (https://tatoeba.org, CC BY 2.0 FR)"
+            echo "and of the Japanese Wikipedia (https://ja.wikipedia.org, CC BY-SA). They hold no text."
             echo
             echo "==== Mozc ===="
             cat mozc/LICENSE
