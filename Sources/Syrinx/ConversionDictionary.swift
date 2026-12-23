@@ -36,6 +36,7 @@ public final class ConversionDictionary: @unchecked Sendable {
     /// The part-of-speech ids for characters that are in no word
     let fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16)
     let userForms: [UserForm]
+    let symbols: SymbolTable
     private let connectionRows: UnsafeBufferPointer<UInt16>
     private let connectionColumns: UnsafeBufferPointer<UInt16>
     private let connectionCosts: UnsafeBufferPointer<Int16>
@@ -83,6 +84,7 @@ public final class ConversionDictionary: @unchecked Sendable {
         guard fallback.count == 3 else { throw LoadError.truncated }
         fallbackPOS = (fallback[0], fallback[1], fallback[2])
         userForms = try UserForm.read(try section(.userForms))
+        symbols = SymbolTable(starts: try section(.symbolStarts), pool: try section(.symbolPool))
         connectionRows = try section(.connectionRows)
         connectionColumns = try section(.connectionColumns)
         connectionCosts = try section(.connectionCosts)
@@ -94,6 +96,12 @@ public final class ConversionDictionary: @unchecked Sendable {
         connectionWidth = Int(connectionColumns.max() ?? 0) + 1
         boundaryWidth = Int(boundaryColumns.max() ?? 0) + 1
         self.file = file
+    }
+
+    /// Ask the system to read the file into memory ahead of use. Without it, the first conversions wait for storage each time
+    /// they touch a new part of the dictionary. May itself wait for storage, so call it away from the main thread
+    public func prefetch() {
+        file.prefetch()
     }
 
     // MARK: - Readings
@@ -175,8 +183,10 @@ public final class ConversionDictionary: @unchecked Sendable {
 private final class MappedFile {
     let start: UnsafeRawPointer
     let count: Int
+    private let path: String
 
     init(path: String) throws {
+        self.path = path
         let descriptor = open(path, O_RDONLY)
         guard descriptor >= 0 else { throw ConversionDictionary.LoadError.unreadable(errno) }
         defer { close(descriptor) }
@@ -188,6 +198,17 @@ private final class MappedFile {
             throw ConversionDictionary.LoadError.unreadable(errno)
         }
         start = UnsafeRawPointer(address)
+    }
+
+    /// Reads the whole file, which leaves it in the system's cache, where the mapping finds it. The system may ignore a mere
+    /// advice (madvise)
+    func prefetch() {
+        let descriptor = open(path, O_RDONLY)
+        guard descriptor >= 0 else { return }
+        defer { close(descriptor) }
+        withUnsafeTemporaryAllocation(byteCount: 1 << 18, alignment: 16) { buffer in
+            while read(descriptor, buffer.baseAddress, buffer.count) > 0 {}
+        }
     }
 
     deinit { munmap(UnsafeMutableRawPointer(mutating: start), count) }

@@ -29,6 +29,8 @@ public struct DictionaryBuilder {
     public var fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16) = (0, 0, 0)
     /// How the words the user registers inflect
     package var userForms: [UserForm] = []
+    /// Symbols and their readings, the best first and the rare last
+    public var symbols: [(reading: String, text: String, isRare: Bool)] = []
     /// Whether a phrase ends between a word with the right id and one with the left id
     public var isPhraseBoundary: (_ right: Int, _ left: Int) -> Bool = { _, _ in false }
 
@@ -147,6 +149,9 @@ public struct DictionaryBuilder {
         set(.posPairs, pairs)
         set(.fallbackPOS, [fallbackPOS.unknown, fallbackPOS.number, fallbackPOS.symbol])
         set(.userForms, userForms.flatMap(\.encoded))
+        let symbols = SymbolTable.encode(symbols)
+        set(.symbolStarts, symbols.starts)
+        set(.symbolPool, symbols.pool)
 
         let connection = Table(size: posCount) { self.connection[$0 * posCount + $1] }
         set(.connectionRows, connection.rows)

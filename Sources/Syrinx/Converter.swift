@@ -5,6 +5,8 @@ public struct Candidate: Hashable, Sendable {
         case conversion
         /// The reading itself, in hiragana or katakana
         case reading
+        /// A symbol the reading is the name of, or that is like the one in it
+        case symbol
     }
 
     public var text: String
@@ -31,7 +33,8 @@ public final class Converter {
         didSet { lattice = Lattice(dictionary: dictionary, userDictionary: UserDictionary(userWords, forms: dictionary.userForms)) }
     }
 
-    /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself
+    /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself.
+    /// Symbols for the whole reading come after a few conversions, or right after the reading when it is a symbol too
     public func candidates(for reading: String, limit: Int = 10) -> [Candidate] {
         let units = Array(reading.utf16)
         guard !units.isEmpty else { return [] }
@@ -49,9 +52,20 @@ public final class Converter {
 
         for text in lattice.userDictionary.shortcuts(for: units) { add(text, length: units.count) }
         let paths = lattice.paths(limit: limit)
-        for path in paths { add(path.text, length: units.count) }
+        let symbols = lattice.dictionary.symbols.symbols(for: units)
+        let isSymbol = !units.contains { (0x3041...0x309F).contains($0) }
+        // Enough to be seen, without pushing the other conversions of words like まる far back. 空 and the like for から come first
+        var conversionsBeforeSymbols = min(isSymbol ? 1 : 3, paths.count)
+        while !isSymbol, conversionsBeforeSymbols < paths.count, Self.isPlainWriting(paths[conversionsBeforeSymbols].text) {
+            conversionsBeforeSymbols += 1
+        }
+        let earlySymbols = isSymbol ? symbols.texts.count : min(symbols.commonCount, 5)
+        for path in paths.prefix(conversionsBeforeSymbols) { add(path.text, length: units.count) }
+        for symbol in symbols.texts.prefix(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
+        for path in paths.dropFirst(conversionsBeforeSymbols) { add(path.text, length: units.count) }
         // A single word: every way the dictionary writes it
         addWords(length: units.count, add: add)
+        for symbol in symbols.texts.dropFirst(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
         for path in paths.prefix(3) {
             let phrase = firstPhrase(of: path)
             guard phrase.length < units.count else { continue }
@@ -82,6 +96,13 @@ public final class Converter {
             previous = node
         }
         return phrases.map { String(decoding: $0, as: UTF16.self) }
+    }
+
+    /// A single kanji, or only hiragana or only katakana
+    private static func isPlainWriting(_ text: [UInt16]) -> Bool {
+        (text.count == 1 && (0x4E00...0x9FFF).contains(text[0]))
+            || text.allSatisfy { (0x3041...0x309F).contains($0) || $0 == 0x30FC }
+            || text.allSatisfy { (0x30A0...0x30FF).contains($0) }
     }
 
     private func firstPhrase(of path: Path) -> (text: [UInt16], length: Int) {

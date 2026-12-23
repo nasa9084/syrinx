@@ -28,6 +28,7 @@ private func makeDictionary() throws -> ConversionDictionary {
         UserForm(kind: .godanVerb, ending: 0x308B, pos: 3, suffix: Array("る".utf16)),
         UserForm(kind: .godanVerb, ending: 0x308B, pos: 3, suffix: Array("ら".utf16)),
     ]
+    builder.symbols = [("、", "、", false), ("、", "，", false), ("はし", "◇", false), ("!", "‼", false), ("を", "𛂜", true)]
     builder.startPenalties[2] = 3000
     builder.isPhraseBoundary = { right, left in right == 2 && left != 2 }
 
@@ -108,6 +109,16 @@ struct ConverterTests {
         converter.userWords = [UserWord(reading: "ぐぐる", text: "検索", kind: .godanVerb)]
         #expect(converter.candidates(for: "ぐぐるを").first?.text == "検索を")
         #expect(converter.candidates(for: "ぐぐら").first?.text != "検索ら")
+    }
+
+    @Test func offersSymbols() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.candidates(for: "、").map(\.text) == ["、", "，"])
+        #expect(converter.candidates(for: "！").map(\.text) == ["！", "‼"])
+        #expect(converter.candidates(for: "はし").prefix(4).map(\.text) == ["橋", "箸", "端", "◇"])
+        #expect(converter.candidates(for: "を").map(\.text) == ["を", "𛂜", "ヲ"])
+        #expect(!converter.candidates(for: "はしを").contains { $0.text.contains("◇") })
+        #expect(converter.candidates(for: "は").allSatisfy { $0.kind != .symbol })
     }
 
     @Test func offersShortcutsOnlyForTheWholeReading() {
