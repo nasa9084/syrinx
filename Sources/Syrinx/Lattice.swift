@@ -7,7 +7,7 @@ struct Lattice {
         /// The word covers reading[start..<end]
         var start: Int32
         var end: Int32
-        /// The word in the dictionary, `passthrough` for characters used as they are, or a noun of the user (`firstUserNoun` and below)
+        /// The word in the dictionary, `passthrough` for characters used as they are, or a word of the user (`firstUserWord` and below)
         var word: Int32
         var left: UInt16
         var right: UInt16
@@ -19,7 +19,7 @@ struct Lattice {
 
         static let passthrough: Int32 = -1
         /// Words from the user's dictionary count down from here
-        static let firstUserNoun: Int32 = -2
+        static let firstUserWord: Int32 = -2
     }
 
     private struct Cursor {
@@ -97,10 +97,11 @@ struct Lattice {
         for cursor in columns[end - 1].userCursors + [UserCursor(start: Int32(end - 1), node: UserDictionary.root)] {
             guard let node = userDictionary.child(of: cursor.node, unit: unit) else { continue }
             userCursors.append(UserCursor(start: cursor.start, node: node))
-            for noun in userDictionary.nouns(at: node) {
+            for index in userDictionary.entries(at: node) {
+                let entry = userDictionary.entries[Int(index)]
                 add(
-                    start: Int(cursor.start), end: end, word: Node.firstUserNoun - noun, left: dictionary.fallbackPOS.userNoun,
-                    right: dictionary.fallbackPOS.userNoun, cost: UserDictionary.nounCost)
+                    start: Int(cursor.start), end: end, word: Node.firstUserWord - index, left: entry.pos, right: entry.pos,
+                    cost: entry.cost)
             }
         }
         addPassthrough(end: end)
@@ -182,8 +183,8 @@ struct Lattice {
         let part = reading[Int(node.start)..<Int(node.end)]
         if node.word == Node.passthrough {
             text.append(contentsOf: part)
-        } else if node.word <= Node.firstUserNoun {
-            text.append(contentsOf: userDictionary.nouns[Int(Node.firstUserNoun - node.word)])
+        } else if node.word <= Node.firstUserWord {
+            text.append(contentsOf: userDictionary.entries[Int(Node.firstUserWord - node.word)].text)
         } else {
             dictionary.appendSurface(ofWord: Int(node.word), reading: part, to: &text)
         }

@@ -1,4 +1,5 @@
 import Foundation
+import Syrinx
 
 /// Reads the dictionary and grammar published with Mozc (src/data).
 public struct MozcSource {
@@ -29,10 +30,9 @@ public struct MozcSource {
             return UInt16(id)
         }
         builder.fallbackPOS = try (
-            unknown: id("名詞,一般,*,*,*,*,*"), number: id("名詞,数,アラビア数字,*,*,*,*"), symbol: id("記号,一般,*,*,*,*,*"),
-            // Mozc's part of speech for words the user registers without one. Also takes する
-            userNoun: id("名詞,サ変接続,*,*,*,*,*")
+            unknown: id("名詞,一般,*,*,*,*,*"), number: id("名詞,数,アラビア数字,*,*,*,*"), symbol: id("記号,一般,*,*,*,*,*")
         )
+        builder.userForms = try userForms(features: features)
         (builder.startPenalties, builder.endPenalties) = try penalties(features: features)
         builder.isPhraseBoundary = try boundaryRules(features: features)
         return builder
@@ -93,6 +93,51 @@ public struct MozcSource {
             }
         }
         return words
+    }
+
+    // MARK: - Words of the user
+
+    /// user_pos.def: "name, enum, inflection (* if none), feature with <cform>, cost", and
+    /// cforms.def: "inflection, form, ending of the text, ending of the reading, pronunciation"
+    private func userForms(features: [String]) throws -> [UserForm] {
+        let kinds: [(name: String, kind: UserWordKind)] = [
+            // Mozc's for words without a part of speech. Also takes する
+            ("品詞なし", .noun),
+            // A name can be either, and the words around it tell which
+            ("姓", .personName), ("名", .personName), ("地名", .placeName),
+            ("動詞ワ行五段", .godanVerb), ("動詞カ行五段", .godanVerb), ("動詞サ行五段", .godanVerb), ("動詞タ行五段", .godanVerb),
+            ("動詞ナ行五段", .godanVerb), ("動詞マ行五段", .godanVerb), ("動詞ラ行五段", .godanVerb), ("動詞ガ行五段", .godanVerb),
+            ("動詞バ行五段", .godanVerb), ("動詞一段", .ichidanVerb), ("形容詞", .adjective),
+        ]
+        let parts = try rules("rules/user_pos.def")
+        let endings = try rules("rules/cforms.def")
+        var forms: [UserForm] = []
+        for (name, kind) in kinds {
+            guard let part = parts.first(where: { $0[0] == name }), part.count >= 4 else {
+                throw ReadError.malformed(file: "user_pos.def", line: name)
+            }
+            if part[2] == "*" {
+                guard let id = features.firstIndex(where: { $0.hasPrefix(part[3]) }) else {
+                    throw ReadError.malformed(file: "id.def", line: part[3])
+                }
+                forms.append(UserForm(kind: kind, ending: 0, pos: UInt16(id), suffix: []))
+                continue
+            }
+            let inflections = endings.filter { $0.count >= 4 && $0[0] == part[2] }
+            guard let ending = inflections.first(where: { $0[1] == "基本形" })?[3].utf16.first else {
+                throw ReadError.malformed(file: "cforms.def", line: part[2])
+            }
+            for inflection in inflections {
+                let feature = part[3].replacingOccurrences(of: "<cform>", with: inflection[1])
+                // Not every form has an id of its own
+                guard let id = features.firstIndex(of: feature) else { continue }
+                forms.append(
+                    UserForm(
+                        kind: kind, ending: ending, pos: UInt16(id),
+                        suffix: inflection[3] == "*" ? [] : Array(inflection[3].utf16)))
+            }
+        }
+        return forms
     }
 
     // MARK: - Grammar

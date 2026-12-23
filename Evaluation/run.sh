@@ -26,9 +26,16 @@ for set in everyday tatoeba rohan ajimee; do
   echo "$set: $(cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --time)"
 done
 
-# The user's words must win in their own sentences without spoiling the others
-for set in user-sentences tatoeba; do
+# The user's words must win in their own sentences without spoiling the others. "as nouns": without their kinds
+for words in user-words user-kinds-words; do
+  grep -v '^#' "$here/$words.tsv" > "$work/$words.tsv"
+  cut -f1,2 "$work/$words.tsv" > "$work/$words-as-nouns.tsv"
+done
+for pair in user-sentences:user-words user-kinds-sentences:user-kinds-words tatoeba:user-words tatoeba:user-kinds-words; do
+  set="${pair%:*}"
   grep -v '^#' "$here/$set.tsv" > "$work/$set.tsv"
-  cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --user "$here/user-words.tsv" > "$work/$set.user.out"
-  echo "$set with user words: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.user.out" --spelling)"
+  for words in "${pair#*:}" "${pair#*:}-as-nouns"; do
+    cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --user "$work/$words.tsv" > "$work/$set.user.out"
+    echo "$set with $words: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.user.out" --spelling)"
+  done
 done

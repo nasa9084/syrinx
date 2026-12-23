@@ -10,6 +10,7 @@
 | `tatoeba.tsv` | 日常文1000問。Tatoebaの文のうち、ふりがなを人が確かめたもの（CC BY 2.0 FR） | `python3 prepare_public.py tatoeba …` |
 | `rohan.tsv` | 難しい語の多い書き言葉300問。ROHANコーパスの文（CC0） | `python3 prepare_public.py rohan …` |
 | `user-sentences.tsv` | ユーザー辞書の語を使う文41問。`user-words.tsv` の40語を登録して変換する。Claudeが、変換結果を見る前に作った | そのまま使う |
+| `user-kinds-sentences.tsv` | 品詞を付けて登録した語を使う文59問。`user-kinds-words.tsv` の動詞・形容詞・人名・地名を登録して変換する。終わりの5問は、登録した名前と同じ読みの普通の語を使う文。Claudeが、変換結果を見る前に作った | そのまま使う |
 | AJIMEE-Bench | Wikipediaの文200問（CC BY-SA 3.0なので、ここには置かない） | `python3 prepare.py ajimee evaluation_items.json` |
 | Mozcの回帰テスト | Mozcの開発で直した例。Mozcの辞書に有利なので、エンジン同士の比較には使わない | `python3 prepare.py mozc evaluation.tsv` |
 

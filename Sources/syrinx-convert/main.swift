@@ -4,7 +4,7 @@ import Syrinx
 // Reads readings from standard input, one per line, and writes the candidates for each on a line, separated by tabs.
 // With --phrases, writes the best conversion cut into phrases.
 // With --prefix, each line is a reading, a tab and how the text must begin. Writes the best text, or nothing.
-// With --user and a file of "reading, tab, text" lines, also uses those words.
+// With --user and a file of "reading, tab, text" lines (then a tab and the kind, unless it is a noun), also uses those words.
 // With --time, types each reading one character at a time instead and reports how long each character took.
 guard CommandLine.arguments.count >= 2 else {
     FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix] [--user <file>]\n".utf8))
@@ -17,7 +17,11 @@ if let index = options.firstIndex(of: "--user"), index + 1 < options.count {
     for line in try String(contentsOf: URL(filePath: options[index + 1]), encoding: .utf8).split(separator: "\n")
     where !line.hasPrefix("#") {
         let fields = line.split(separator: "\t").map(String.init)
-        if fields.count == 2 { userWords.append(UserWord(reading: fields[0], text: fields[1])) }
+        guard fields.count >= 2, let kind = fields.count > 2 ? UserWord.Kind(rawValue: fields[2]) : .noun else {
+            FileHandle.standardError.write(Data("not a word: \(line)\n".utf8))
+            exit(65)
+        }
+        userWords.append(UserWord(reading: fields[0], text: fields[1], kind: kind))
     }
     options.removeSubrange(index...(index + 1))
 }
