@@ -8,6 +8,8 @@ Swiftだけで書いた、かな漢字変換エンジン。iOSのキーボード
 
 ## 使い方
 
+作った辞書は[Releases](https://github.com/nasa9084/syrinx/releases)にもある。`MOZC_COMMIT` の版のMozcから作っている。
+
 ```sh
 # Mozcのソースの src/data から辞書を作る
 swift run -c release syrinx-dictc <mozc>/src/data mozc.syrinxdict
@@ -30,6 +32,6 @@ converter.userWords = [
 
 ## 辞書のライセンス
 
-コードにMozcのデータは含まない。Mozcのデータから作った辞書を配るときは、Mozc（BSD-3-Clause）と、`src/data/dictionary_oss/README.txt` にあるIPAdicとICOTの条件文を必ず付ける。
+コードにMozcのデータは含まない。Mozcのデータから作った辞書を配るときは、Mozc（BSD-3-Clause）と、`src/data/dictionary_oss/README.txt` にあるIPAdicとICOTの条件文を必ず付ける。Releasesの辞書には、その文を `LICENSE-dictionary.txt` として付けている。
 
 このリポジトリのコードはMIT License。
