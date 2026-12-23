@@ -259,6 +259,28 @@ struct ConverterTests {
         #expect(!converter.candidates(for: "はしをわたる").contains { $0.text.contains("東京") })
     }
 
+    @Test func leavesOutSuppressedWords() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("橋", for: "はし")
+        converter.learn("橋を渡る", for: "はしをわたる")
+        converter.userWords = [
+            UserWord(reading: "はし", text: "橋", kind: .suppressed), UserWord(reading: "はし", text: "◇", kind: .suppressed),
+            UserWord(reading: "わたる", text: "渡る", kind: .suppressed), UserWord(reading: "わたる", text: "ワタル", kind: .suppressed),
+            UserWord(reading: "を", text: "を", kind: .suppressed),
+        ]
+        func texts(_ reading: String) -> [String] { converter.candidates(for: reading, predicts: true).map(\.text) }
+        #expect(texts("はし").first == "箸")
+        #expect(!texts("はし").contains { $0.contains("橋") || $0 == "◇" })
+        #expect(!texts("はしをわたる").contains { $0.contains("橋") || $0.contains("渡") })
+        #expect(texts("はしを").first == "箸を")
+        #expect(!texts("はしをわた").contains { $0.contains("橋") || $0.contains("渡") })
+        #expect(!texts("わた").contains("渡る"))
+        // What was typed stays
+        #expect(texts("わたる").contains("わたる") && texts("わたる").contains("ワタル"))
+        converter.userWords = []
+        #expect(texts("はし").first == "橋")
+    }
+
     @Test func typingAndDeletingWithUserWordsGiveTheSameAsStartingOver() {
         func make() -> Converter {
             let converter = Converter(dictionary: dictionary)

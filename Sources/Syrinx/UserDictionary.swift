@@ -15,6 +15,9 @@ public struct UserWord: Hashable, Sendable {
         case adjective
         /// A short form of a longer text, such as an address. Offered only when it is the whole reading
         case shortcut
+        /// Not a word to add: a word never to offer, alone or in a sentence. Each form of a verb is a word of its own.
+        /// The reading itself in hiragana or katakana stays, or it could not be typed
+        case suppressed
     }
 
     /// In hiragana
@@ -43,6 +46,8 @@ struct UserDictionary {
 
     private(set) var entries: [Entry] = []
     private var shortcuts: [[UInt16]: [[UInt16]]] = [:]
+    /// The texts not to offer for each reading
+    private var suppressed: [[UInt16]: Set<[UInt16]>] = [:]
     /// The trie of the readings of the entries: (node, character) → node
     private var children: [UInt64: Int32] = [:]
     private var entriesAtNode: [[Int32]] = [[]]
@@ -53,6 +58,11 @@ struct UserDictionary {
             let reading = Array(word.reading.utf16)
             let text = Array(word.text.utf16)
             guard !reading.isEmpty, !text.isEmpty else { continue }
+            if word.kind == .suppressed {
+                // Without the word in hiragana there would be no way to write a sentence with it
+                if text != reading { suppressed[reading, default: []].insert(text) }
+                continue
+            }
             guard let kind = UserWordKind(word.kind) else {
                 shortcuts[reading, default: []].append(text)
                 continue
@@ -100,10 +110,19 @@ struct UserDictionary {
         return entries(at: node)
     }
     func shortcuts(for reading: [UInt16]) -> [[UInt16]] { shortcuts[reading] ?? [] }
+
+    var suppressesWords: Bool { !suppressed.isEmpty }
+    func suppresses(_ text: [UInt16], for reading: [UInt16]) -> Bool { suppressed[reading]?.contains(text) ?? false }
+    /// Whether a sentence seems to have a suppressed word in it. For sentences whose words are not known
+    func suppressesPart(of text: [UInt16], for reading: [UInt16]) -> Bool {
+        suppressed.contains { word in
+            reading.contains(word.key) && word.value.contains { text.contains($0) }
+        }
+    }
 }
 
 extension UserWordKind {
-    /// nil for a shortcut, which is not a part of a sentence
+    /// nil for a shortcut or a suppressed word, which are no parts of a sentence
     init?(_ kind: UserWord.Kind) {
         switch kind {
         case .noun: self = .noun
@@ -112,7 +131,7 @@ extension UserWordKind {
         case .godanVerb: self = .godanVerb
         case .ichidanVerb: self = .ichidanVerb
         case .adjective: self = .adjective
-        case .shortcut: return nil
+        case .shortcut, .suppressed: return nil
         }
     }
 }

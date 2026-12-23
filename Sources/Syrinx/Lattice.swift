@@ -132,6 +132,7 @@ struct Lattice {
     }
 
     private mutating func add(start: Int, end: Int, word: Int32, left: UInt16, right: UInt16, cost: Int32) {
+        if userDictionary.suppressesWords, isSuppressed(word, reading: reading[start..<end]) { return }
         var entry = entry(at: start, left: left)
         let cost = cost - history.bonus(of: word)
         if start == 0 {
@@ -148,6 +149,13 @@ struct Lattice {
             Node(
                 start: Int32(start), end: Int32(end), word: word, left: left, right: right, wordCost: cost,
                 pathCost: entry.cost + cost, previous: entry.node))
+    }
+
+    private func isSuppressed(_ word: Int32, reading: ArraySlice<UInt16>) -> Bool {
+        guard word != Node.passthrough else { return false }
+        var text: [UInt16] = []
+        appendText(ofWord: word, reading: reading, to: &text)
+        return userDictionary.suppresses(text, for: Array(reading))
     }
 
     /// The cheapest way to start a word with `left` at a position
@@ -213,13 +221,16 @@ struct Lattice {
     // MARK: - Text
 
     func appendText(of node: Node, to text: inout [UInt16]) {
-        let part = reading[Int(node.start)..<Int(node.end)]
-        if node.word == Node.passthrough {
-            text.append(contentsOf: part)
-        } else if node.word <= Node.firstUserWord {
-            text.append(contentsOf: userDictionary.entries[Int(Node.firstUserWord - node.word)].text)
+        appendText(ofWord: node.word, reading: reading[Int(node.start)..<Int(node.end)], to: &text)
+    }
+
+    private func appendText(ofWord word: Int32, reading: ArraySlice<UInt16>, to text: inout [UInt16]) {
+        if word == Node.passthrough {
+            text.append(contentsOf: reading)
+        } else if word <= Node.firstUserWord {
+            text.append(contentsOf: userDictionary.entries[Int(Node.firstUserWord - word)].text)
         } else {
-            dictionary.appendSurface(ofWord: Int(node.word), reading: part, to: &text)
+            dictionary.appendSurface(ofWord: Int(word), reading: reading, to: &text)
         }
     }
 }
