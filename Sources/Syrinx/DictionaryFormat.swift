@@ -61,7 +61,7 @@ package enum DictionaryFormat {
     package static let surfaceIsKatakana: UInt32 = 0xFFFF_FFFE
 }
 
-/// The kinds of words the user registers, as numbered in a dictionary file. The same as UserWord.Kind without the shortcut
+/// The kinds of words the user registers, as numbered in a dictionary file. The same as UserWord.Kind without those that are no parts of a sentence
 package enum UserWordKind: UInt16, CaseIterable {
     case noun = 0
     case personName = 1

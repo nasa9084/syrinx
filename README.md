@@ -32,6 +32,7 @@ converter.userWords = [
     UserWord(reading: "かなりあ", text: "Kanaria"),
     UserWord(reading: "ぐぐる", text: "ググる", kind: .godanVerb),  // ググった、ググらない、なども出る
     UserWord(reading: "じゅうしょ", text: "東京都…", kind: .shortcut),  // 読み全体が一致したときだけ出す
+    UserWord(reading: "はし", text: "箸", kind: .suppressed),  // 文の中や予測変換も含めて、候補に出さない
 ]
 
 // 学習。contextは前にある文で、直前の単語との組を覚えるのに使う

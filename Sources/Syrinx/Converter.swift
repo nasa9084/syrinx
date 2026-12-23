@@ -164,8 +164,15 @@ public final class Converter {
         if let best = paths.first, historyIndex.pairBonus(context: lattice.context, word: lattice.nodes[best.nodes[0]].word) > 0 {
             add(best.text, length: units.count)
         }
-        for text in (learned.texts[reading] ?? []).reversed() { add(Array(text.utf16), length: units.count) }
-        let symbols = lattice.dictionary.symbols.symbols(for: units)
+        for text in (learned.texts[reading] ?? []).reversed() where !userDictionary.suppressesPart(of: Array(text.utf16), for: units) {
+            add(Array(text.utf16), length: units.count)
+        }
+        var symbols = lattice.dictionary.symbols.symbols(for: units)
+        if userDictionary.suppressesWords {
+            let common = symbols.texts.prefix(symbols.commonCount).filter { !userDictionary.suppresses($0, for: units) }
+            let rare = symbols.texts.dropFirst(symbols.commonCount).filter { !userDictionary.suppresses($0, for: units) }
+            symbols = (common + rare, common.count)
+        }
         let isSymbol = !units.contains { (0x3041...0x309F).contains($0) }
         // Enough to be seen, without pushing the other conversions of words like まる far back. 空 and the like for から come first
         var conversionsBeforeSymbols = min(isSymbol ? 1 : 3, paths.count)
@@ -203,9 +210,13 @@ public final class Converter {
         // Too many words begin with one character to guess which
         guard units.count >= 2 else { return ([], []) }
         let reading = String(decoding: units, as: UTF16.self)
-        var user: [Prediction] = learned.texts(beginningWith: reading).prefix(3).map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
-        user += historyIndex.words(beginningWith: reading, of: learned).prefix(3).map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
-        user += userWords.filter { $0.kind != .shortcut && $0.reading.utf16.count > units.count && $0.reading.hasPrefix(reading) }
+        func predictions(_ words: [(reading: String, text: String)]) -> [Prediction] {
+            words.lazy.map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
+                .filter { !self.userDictionary.suppressesPart(of: $0.0, for: $0.1) }.prefix(3).map { $0 }
+        }
+        var user = predictions(learned.texts(beginningWith: reading).map { ($0.reading, $0.text) })
+        user += predictions(historyIndex.words(beginningWith: reading, of: learned).map { ($0.reading, $0.text) })
+        user += userWords.filter { $0.kind != .shortcut && $0.kind != .suppressed && $0.reading.utf16.count > units.count && $0.reading.hasPrefix(reading) }
             .prefix(3).map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
         var seen = Set<[UInt16]>()
         user = Array(user.filter { seen.insert($0.text).inserted }.prefix(3))
@@ -214,10 +225,12 @@ public final class Converter {
             guard units.count - start >= 2 else { return [] }
             return dictionary.words(beginningWith: Array(units[start...]), limit: 5) { left, wordRight in
                 lattice.transitionCost(right: right, left: left, position: start) + lattice.endCost(right: wordRight)
-            }.map { word in
+            }.compactMap { word in
                 let reading = dictionary.reading(ofWord: word.word)
-                var text = before
-                dictionary.appendSurface(ofWord: word.word, reading: reading[...], to: &text)
+                var surface: [UInt16] = []
+                dictionary.appendSurface(ofWord: word.word, reading: reading[...], to: &surface)
+                if userDictionary.suppresses(surface, for: reading) { return nil }
+                let text = before + surface
                 // The more is still to be typed, the less sure it is. Without this, predictions push down the words typed in full
                 return (text, units[..<start] + reading, cost + word.cost + Int32(300 * (start + reading.count - units.count)))
             }
