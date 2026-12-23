@@ -125,6 +125,81 @@ public final class ConversionDictionary: @unchecked Sendable {
         return nil
     }
 
+    // MARK: - Readings that go on
+
+    /// The best words whose readings begin with `prefix` and go on, by `cost` (nil leaves a word out) on top of their own
+    func words(beginningWith prefix: [UInt16], limit: Int, cost: (_ left: UInt16, _ right: UInt16) -> Int32) -> [(word: Int, cost: Int32)] {
+        guard var node = Optional(Self.root), !prefix.isEmpty else { return [] }
+        for unit in prefix {
+            guard let next = child(of: node, code: KanaCode.encode(unit)) else { return [] }
+            node = next
+        }
+        var best: [(word: Int, cost: Int32)] = []
+        // The same for every word with the same part of speech
+        var costs = [Int32?](repeating: nil, count: posPairs.count / 2)
+        // The nodes are numbered level by level, so those below one node are next to each other in each level, and so are their words
+        var level = firstChild(of: Int(node))..<firstChild(of: Int(node) + 1)
+        while !level.isEmpty {
+            let words = Int(readingStarts[readings(before: level.lowerBound)])..<Int(readingStarts[readings(before: level.upperBound)])
+            for word in words {
+                let own = Int32(wordCosts[word])
+                // Most words are far too rare. No connection makes up for much
+                if best.count == limit, own - 3_000 >= best[limit - 1].cost { continue }
+                let pos = Int(wordPOS[word])
+                let more = costs[pos] ?? cost(posPairs[pos * 2], posPairs[pos * 2 + 1])
+                costs[pos] = more
+                let total = own + more
+                if best.count == limit, total >= best[limit - 1].cost { continue }
+                let index = best.firstIndex { $0.cost > total } ?? best.count
+                best.insert((word, total), at: index)
+                if best.count > limit { best.removeLast() }
+            }
+            level = firstChild(of: level.lowerBound)..<firstChild(of: level.upperBound)
+        }
+        return best
+    }
+
+    /// The first child of a node, or where it would be
+    private func firstChild(of node: Int) -> Int { positionOfZero(node) - node }
+
+    /// How many readings end at the nodes before one
+    private func readings(before node: Int) -> Int {
+        guard node >> 6 < readingEndBits.count else { return readingStarts.count - 1 }
+        return Int(readingEndRanks[node >> 6]) + (readingEndBits[node >> 6] & (1 << UInt64(node & 63) - 1)).nonzeroBitCount
+    }
+
+    func reading(ofWord word: Int) -> [UInt16] {
+        // The last reading that starts at or before the word, then the node where it ends
+        let reading = lastIndex(in: 0..<readingStarts.count) { Int(readingStarts[$0]) <= word }
+        let part = lastIndex(in: 0..<readingEndRanks.count) { Int(readingEndRanks[$0]) <= reading }
+        var node = part * 64 + Self.position(ofOne: reading - Int(readingEndRanks[part]), in: readingEndBits[part])
+        var units: [UInt16] = []
+        while node > 0 {
+            units.append(KanaCode.decode(trieLabels[node]))
+            // The one that stands for the node. The zeros before it are the nodes up to its parent
+            let part = lastIndex(in: 0..<trieZeros.count) { $0 * 64 - Int(trieZeros[$0]) <= node }
+            let one = Self.position(ofOne: node - (part * 64 - Int(trieZeros[part])), in: trieBits[part])
+            node = part * 64 + one - node - 1
+        }
+        return units.reversed()
+    }
+
+    private func lastIndex(in range: Range<Int>, where holds: (Int) -> Bool) -> Int {
+        var low = range.lowerBound
+        var high = range.upperBound
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if holds(middle) { low = middle } else { high = middle }
+        }
+        return low
+    }
+
+    private static func position(ofOne index: Int, in bits: UInt64) -> Int {
+        var bits = bits
+        for _ in 0..<index { bits &= bits - 1 }
+        return bits.trailingZeroBitCount
+    }
+
     private func positionOfZero(_ index: Int) -> Int {
         // The last word with at most `index` zeros before it
         var low = 0
@@ -146,6 +221,15 @@ public final class ConversionDictionary: @unchecked Sendable {
         guard bits & bit != 0 else { return nil }
         let reading = Int(readingEndRanks[index >> 6]) + (bits & (bit - 1)).nonzeroBitCount
         return WordRange(start: Int(readingStarts[reading]), end: Int(readingStarts[reading + 1]))
+    }
+
+    func words(for reading: [UInt16]) -> WordRange? {
+        var node = Self.root
+        for unit in reading {
+            guard let next = child(of: node, code: KanaCode.encode(unit)) else { return nil }
+            node = next
+        }
+        return words(at: node)
     }
 
     // MARK: - Words

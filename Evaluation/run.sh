@@ -39,3 +39,23 @@ for pair in user-sentences:user-words user-kinds-sentences:user-kinds-words tato
     echo "$set with $words: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.user.out" --spelling)"
   done
 done
+
+# Learning the right answers one after another must help, and must not spoil the sentences of another set
+learned() { grep -v '^#' "$here/$1.tsv" | awk -F'\t' '{ split($2, answers, "|"); print $1 "\t" answers[1] }'; }
+for set in tatoeba rohan; do
+  learned "$set" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --learn > "$work/$set.learn.out"
+  echo "$set, learning each answer: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.learn.out" --spelling)"
+done
+for pair in rohan:tatoeba tatoeba:rohan; do
+  set="${pair#*:}"
+  { learned "${pair%:*}"; cut -f1 "$work/$set.tsv"; } | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --learn |
+    tail -n "$(wc -l < "$work/$set.tsv")" > "$work/$set.learn.out"
+  echo "$set after learning ${pair%:*}: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.learn.out" --spelling)"
+done
+
+# Half a reading must bring up the word, and the predictions must not push down a word typed in full
+"$work/venv/bin/python" "$here/predict.py" words "$work/tatoeba.tsv" "$work/rohan.tsv" > "$work/words.tsv"
+for part in full half; do
+  python3 "$here/predict.py" "$part" "$work/words.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --predict > "$work/words.$part.out"
+done
+python3 "$here/predict.py" score "$work/words.tsv" "$work/words.full.out" "$work/words.half.out"

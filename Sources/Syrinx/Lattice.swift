@@ -51,13 +51,21 @@ struct Lattice {
 
     let dictionary: ConversionDictionary
     let userDictionary: UserDictionary
+    let history: HistoryIndex
+    /// The text before the reading
+    let context: [UInt16]
     private(set) var reading: [UInt16] = []
     private(set) var nodes: [Node] = []
     private var columns: [Column]
 
-    init(dictionary: ConversionDictionary, userDictionary: UserDictionary = UserDictionary()) {
+    init(
+        dictionary: ConversionDictionary, userDictionary: UserDictionary = UserDictionary(),
+        history: HistoryIndex = HistoryIndex(), context: [UInt16] = []
+    ) {
         self.dictionary = dictionary
         self.userDictionary = userDictionary
+        self.history = history
+        self.context = context
         columns = [Column(nodeEnd: 0, cursors: [], exits: [Exit(right: 0, cost: 0, node: -1)])]
     }
 
@@ -119,7 +127,18 @@ struct Lattice {
     }
 
     private mutating func add(start: Int, end: Int, word: Int32, left: UInt16, right: UInt16, cost: Int32) {
-        let entry = entry(at: start, left: left)
+        var entry = entry(at: start, left: left)
+        let cost = cost - history.bonus(of: word)
+        if start == 0 {
+            entry.cost -= history.pairBonus(context: context, word: word)
+        } else if let befores = history.previousWords(of: word) {
+            for index in nodes(endingAt: start) where befores.contains(where: { $0.word == nodes[index].word }) {
+                let before = nodes[index]
+                let cost =
+                    before.pathCost + transitionCost(right: before.right, left: left, position: start) - HistoryIndex.pairBonus
+                if cost < entry.cost { entry = (cost, Int32(index)) }
+            }
+        }
         nodes.append(
             Node(
                 start: Int32(start), end: Int32(end), word: word, left: left, right: right, wordCost: cost,
@@ -142,6 +161,13 @@ struct Lattice {
     func transitionCost(right: UInt16, left: UInt16, position: Int) -> Int32 {
         let cost = dictionary.connectionCost(right: right, left: left)
         return position == 0 ? cost + dictionary.startPenalty(left: left) : cost
+    }
+
+    /// The cost between two words that meet, or before the first word (`before` is nil), with what the user chose before
+    func transitionCost(from before: Node?, to node: Node) -> Int32 {
+        let cost = transitionCost(right: before?.right ?? 0, left: node.left, position: Int(node.start))
+        guard let before else { return cost - history.pairBonus(context: context, word: node.word) }
+        return cost - history.pairBonus(previous: before.word, word: node.word)
     }
 
     /// The cost of ending the text after a word

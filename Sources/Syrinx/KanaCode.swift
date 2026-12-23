@@ -17,6 +17,22 @@ package enum KanaCode {
         }
     }
 
+    /// The character of a code. 0 for a code of none
+    package static func decode(_ code: UInt8) -> UInt16 {
+        switch code {
+        case 1...86: UInt16(code) + 0x3041 - 1
+        case 87: 0x30FC
+        case 88: 0x30FB
+        case 89: 0x3001
+        case 90: 0x3002
+        case 91: 0x300C
+        case 92: 0x300D
+        case 93: 0x301C
+        case 100...193: UInt16(code) - 100 + 0x21
+        default: 0
+        }
+    }
+
     /// The codes for a whole reading, or nil if a character has no code
     package static func encode(_ reading: String) -> [UInt8]? {
         var codes: [UInt8] = []
