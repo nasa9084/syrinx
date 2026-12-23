@@ -1,17 +1,17 @@
 # Words a person might register, made by Claude before seeing any result: names, products, places, jargon, and short ones that clash with common words.
-# reading	text
-りく	陸玖
-あおい	碧唯
-そら	蒼空
-ゆい	結唯
-さくら	咲良
-はると	陽翔
-みなと	湊斗
-くどう	久藤
-いとう	伊東
-わたなべ	渡邉
-さいとう	齋藤
-たかはし	髙橋
+# reading	text	kind (a noun unless given)
+りく	陸玖	personName
+あおい	碧唯	personName
+そら	蒼空	personName
+ゆい	結唯	personName
+さくら	咲良	personName
+はると	陽翔	personName
+みなと	湊斗	personName
+くどう	久藤	personName
+いとう	伊東	personName
+わたなべ	渡邉	personName
+さいとう	齋藤	personName
+たかはし	髙橋	personName
 かなりあ	Kanaria
 しりんくす	Syrinx
 くーばねてす	Kubernetes

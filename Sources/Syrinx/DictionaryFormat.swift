@@ -6,7 +6,7 @@
 ///     ...section data
 package enum DictionaryFormat {
     package static let magic: UInt32 = 0x3144_5953  // "SYD1"
-    package static let version: UInt32 = 2
+    package static let version: UInt32 = 3
     package static let headerSize = 8 + Section.allCases.count * 16
 
     package enum Section: Int, CaseIterable {
@@ -29,8 +29,11 @@ package enum DictionaryFormat {
         case surfacePool
         /// The (left id, right id) pairs wordPOS points to
         case posPairs
-        /// The part-of-speech ids for characters that are in no word (anything else, digits, symbols) and for nouns the user registered
+        /// The part-of-speech ids for characters that are in no word (anything else, digits, symbols)
         case fallbackPOS
+        /// The forms of the words the user registers, for each: the kind (UserWordKind), the character the word ends with when
+        /// it inflects (0: it does not), the part-of-speech id, and the length and UTF-16 units of what replaces that character
+        case userForms
         /// The connection costs: right id → row, left id → column, rows × columns
         case connectionRows
         case connectionColumns
@@ -47,4 +50,14 @@ package enum DictionaryFormat {
     /// Values of wordSurfaces for words written as their reading, so that they take no room in the pool
     package static let surfaceIsReading: UInt32 = 0xFFFF_FFFF
     package static let surfaceIsKatakana: UInt32 = 0xFFFF_FFFE
+}
+
+/// The kinds of words the user registers, as numbered in a dictionary file. The same as UserWord.Kind without the shortcut
+package enum UserWordKind: UInt16, CaseIterable {
+    case noun = 0
+    case personName = 1
+    case placeName = 2
+    case godanVerb = 3
+    case ichidanVerb = 4
+    case adjective = 5
 }

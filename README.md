@@ -24,6 +24,7 @@ converter.candidates(for: "はしをわたる")
 converter.bestText(for: "はしをわたる", beginningWith: "端")
 converter.userWords = [
     UserWord(reading: "かなりあ", text: "Kanaria"),
+    UserWord(reading: "ぐぐる", text: "ググる", kind: .godanVerb),  // ググった、ググらない、なども出る
     UserWord(reading: "じゅうしょ", text: "東京都…", kind: .shortcut),  // 読み全体が一致したときだけ出す
 ]
 ```

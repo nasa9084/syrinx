@@ -25,8 +25,10 @@ public struct DictionaryBuilder {
     public var posCount: Int
     public var startPenalties: [UInt16]
     public var endPenalties: [UInt16]
-    /// The part-of-speech ids for characters that are in no word (anything else, digits, symbols) and for nouns the user registered
-    public var fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16, userNoun: UInt16) = (0, 0, 0, 0)
+    /// The part-of-speech ids for characters that are in no word (anything else, digits, symbols)
+    public var fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16) = (0, 0, 0)
+    /// How the words the user registers inflect
+    package var userForms: [UserForm] = []
     /// Whether a phrase ends between a word with the right id and one with the left id
     public var isPhraseBoundary: (_ right: Int, _ left: Int) -> Bool = { _, _ in false }
 
@@ -143,7 +145,8 @@ public struct DictionaryBuilder {
         set(.wordSurfaces, surfaces)
         set(.surfacePool, pool)
         set(.posPairs, pairs)
-        set(.fallbackPOS, [fallbackPOS.unknown, fallbackPOS.number, fallbackPOS.symbol, fallbackPOS.userNoun])
+        set(.fallbackPOS, [fallbackPOS.unknown, fallbackPOS.number, fallbackPOS.symbol])
+        set(.userForms, userForms.flatMap(\.encoded))
 
         let connection = Table(size: posCount) { self.connection[$0 * posCount + $1] }
         set(.connectionRows, connection.rows)

@@ -28,7 +28,7 @@ public final class Converter {
 
     /// The words the user registered. Changing them makes the next conversion start over
     public var userWords: [UserWord] = [] {
-        didSet { lattice = Lattice(dictionary: dictionary, userDictionary: UserDictionary(userWords)) }
+        didSet { lattice = Lattice(dictionary: dictionary, userDictionary: UserDictionary(userWords, forms: dictionary.userForms)) }
     }
 
     /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself

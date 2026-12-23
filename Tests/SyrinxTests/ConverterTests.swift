@@ -22,7 +22,12 @@ private func makeDictionary() throws -> ConversionDictionary {
     add("を", "を", 2, 0)
     add("わたる", "渡る", 3, 100)
     add("わたる", "ワタル", 1, 150)
-    builder.fallbackPOS = (1, 1, 1, 1)
+    builder.fallbackPOS = (1, 1, 1)
+    builder.userForms = [
+        UserForm(kind: .noun, ending: 0, pos: 1, suffix: []),
+        UserForm(kind: .godanVerb, ending: 0x308B, pos: 3, suffix: Array("る".utf16)),
+        UserForm(kind: .godanVerb, ending: 0x308B, pos: 3, suffix: Array("ら".utf16)),
+    ]
     builder.startPenalties[2] = 3000
     builder.isPhraseBoundary = { right, left in right == 2 && left != 2 }
 
@@ -91,6 +96,18 @@ struct ConverterTests {
         #expect(converter.candidates(for: "かなりあを").contains(Candidate(text: "金糸雀を", readingLength: 5, kind: .conversion)))
         converter.userWords = []
         #expect(converter.candidates(for: "かなりあをわたる").first?.text != "Kanariaを渡る")
+    }
+
+    @Test func inflectsTheUsersVerbs() {
+        let converter = Converter(dictionary: dictionary)
+        converter.userWords = [UserWord(reading: "ぐぐる", text: "ググる", kind: .godanVerb)]
+        #expect(converter.candidates(for: "はしをぐぐる").first?.text == "橋をググる")
+        #expect(converter.candidates(for: "はしをぐぐら").first?.text == "橋をググら")
+        #expect(converter.candidates(for: "ぐぐ").first?.text == "ぐぐ")
+        // Written in a way that cannot inflect: a noun
+        converter.userWords = [UserWord(reading: "ぐぐる", text: "検索", kind: .godanVerb)]
+        #expect(converter.candidates(for: "ぐぐるを").first?.text == "検索を")
+        #expect(converter.candidates(for: "ぐぐら").first?.text != "検索ら")
     }
 
     @Test func offersShortcutsOnlyForTheWholeReading() {

@@ -33,8 +33,9 @@ public final class ConversionDictionary: @unchecked Sendable {
     private let wordSurfaces: UnsafeBufferPointer<UInt32>
     private let surfacePool: UnsafeBufferPointer<UInt16>
     private let posPairs: UnsafeBufferPointer<UInt16>
-    /// The part-of-speech ids for characters that are in no word, and for nouns the user registered
-    let fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16, userNoun: UInt16)
+    /// The part-of-speech ids for characters that are in no word
+    let fallbackPOS: (unknown: UInt16, number: UInt16, symbol: UInt16)
+    let userForms: [UserForm]
     private let connectionRows: UnsafeBufferPointer<UInt16>
     private let connectionColumns: UnsafeBufferPointer<UInt16>
     private let connectionCosts: UnsafeBufferPointer<Int16>
@@ -79,8 +80,9 @@ public final class ConversionDictionary: @unchecked Sendable {
         surfacePool = try section(.surfacePool)
         posPairs = try section(.posPairs)
         let fallback = try section(.fallbackPOS, UInt16.self)
-        guard fallback.count == 4 else { throw LoadError.truncated }
-        fallbackPOS = (fallback[0], fallback[1], fallback[2], fallback[3])
+        guard fallback.count == 3 else { throw LoadError.truncated }
+        fallbackPOS = (fallback[0], fallback[1], fallback[2])
+        userForms = try UserForm.read(try section(.userForms))
         connectionRows = try section(.connectionRows)
         connectionColumns = try section(.connectionColumns)
         connectionCosts = try section(.connectionCosts)
