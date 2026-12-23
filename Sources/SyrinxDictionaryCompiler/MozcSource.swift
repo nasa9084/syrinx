@@ -29,7 +29,9 @@ public struct MozcSource {
             return UInt16(id)
         }
         builder.fallbackPOS = try (
-            unknown: id("名詞,一般,*,*,*,*,*"), number: id("名詞,数,アラビア数字,*,*,*,*"), symbol: id("記号,一般,*,*,*,*,*")
+            unknown: id("名詞,一般,*,*,*,*,*"), number: id("名詞,数,アラビア数字,*,*,*,*"), symbol: id("記号,一般,*,*,*,*,*"),
+            // Mozc's part of speech for words the user registers without one. Also takes する
+            userNoun: id("名詞,サ変接続,*,*,*,*,*")
         )
         (builder.startPenalties, builder.endPenalties) = try penalties(features: features)
         builder.isPhraseBoundary = try boundaryRules(features: features)

@@ -6,7 +6,7 @@
 ///     ...section data
 package enum DictionaryFormat {
     package static let magic: UInt32 = 0x3144_5953  // "SYD1"
-    package static let version: UInt32 = 1
+    package static let version: UInt32 = 2
     package static let headerSize = 8 + Section.allCases.count * 16
 
     package enum Section: Int, CaseIterable {
@@ -29,7 +29,7 @@ package enum DictionaryFormat {
         case surfacePool
         /// The (left id, right id) pairs wordPOS points to
         case posPairs
-        /// The part-of-speech ids for characters that are in no word: anything else, digits, symbols
+        /// The part-of-speech ids for characters that are in no word (anything else, digits, symbols) and for nouns the user registered
         case fallbackPOS
         /// The connection costs: right id → row, left id → column, rows × columns
         case connectionRows

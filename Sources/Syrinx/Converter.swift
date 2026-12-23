@@ -26,7 +26,12 @@ public final class Converter {
         lattice = Lattice(dictionary: dictionary)
     }
 
-    /// Candidates for the whole reading (best first), then for its first phrase, then the reading itself
+    /// The words the user registered. Changing them makes the next conversion start over
+    public var userWords: [UserWord] = [] {
+        didSet { lattice = Lattice(dictionary: dictionary, userDictionary: UserDictionary(userWords)) }
+    }
+
+    /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself
     public func candidates(for reading: String, limit: Int = 10) -> [Candidate] {
         let units = Array(reading.utf16)
         guard !units.isEmpty else { return [] }
@@ -42,6 +47,7 @@ public final class Converter {
             if seen.insert(key).inserted { candidates.append(candidate) }
         }
 
+        for text in lattice.userDictionary.shortcuts(for: units) { add(text, length: units.count) }
         let paths = lattice.paths(limit: limit)
         for path in paths { add(path.text, length: units.count) }
         // A single word: every way the dictionary writes it
@@ -57,7 +63,7 @@ public final class Converter {
         return candidates
     }
 
-    /// The best way to write the reading so that the text begins with `prefix`, or nil if the dictionary has none
+    /// The best way to write the reading, leaving out shortcuts, so that the text begins with `prefix`, or nil if the dictionary has none
     public func bestText(for reading: String, beginningWith prefix: String = "") -> String? {
         lattice.setReading(Array(reading.utf16))
         return lattice.path(beginningWith: Array(prefix.utf16)).map { String(decoding: $0.text, as: UTF16.self) }

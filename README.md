@@ -20,6 +20,10 @@ let dictionary = try ConversionDictionary(contentsOf: url)
 let converter = Converter(dictionary: dictionary)
 converter.candidates(for: "はしをわたる")
 converter.bestText(for: "はしをわたる", beginningWith: "端")
+converter.userWords = [
+    UserWord(reading: "かなりあ", text: "Kanaria"),
+    UserWord(reading: "じゅうしょ", text: "東京都…", kind: .shortcut),  // 読み全体が一致したときだけ出す
+]
 ```
 
 採点のしかたは [Evaluation](Evaluation/README.md) にある。
