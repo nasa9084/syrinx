@@ -47,6 +47,7 @@ package struct WordPairs {
 
     private enum Kind: UInt32 {
         case wordAndKana = 1, wordAndTwoKana, kanaBefore, wordBefore, wordAndKanaBefore, kanaAfterCharacter, kana, wordBeforeNumber
+        case wordAndThreeKana
     }
 
     private enum CharacterClass {
@@ -70,8 +71,11 @@ package struct WordPairs {
         var kana: Range<Int>
     }
 
-    /// Calls `body` with the key of each feature that has a character of `text` in it
-    package static func forEachFeature(of text: [UInt16], after context: [UInt16], _ body: (UInt32) -> Void) {
+    /// Calls `body` with the key of each feature that has a character of `text` in it. `onlyPairs` leaves out those that say
+    /// little more than how common a word is
+    package static func forEachFeature(
+        of text: [UInt16], after context: [UInt16], onlyPairs: Bool = false, _ body: (UInt32) -> Void
+    ) {
         let context = Array(context.suffix(contextLength))
         let units = context + text
         var runs = [Run(word: 0..<0, kana: 0..<0)]
@@ -106,12 +110,13 @@ package struct WordPairs {
         for index in runs.indices {
             let (word, kana) = (runs[index].word, runs[index].kana)
             if !word.isEmpty, word.upperBound > context.count {
-                body(key(.wordAndKana, word, kana.prefix(1)))
+                if !onlyPairs { body(key(.wordAndKana, word, kana.prefix(1))) }
                 if kana.count > 1 { body(key(.wordAndTwoKana, word, kana.prefix(2))) }
+                if kana.count > 2 { body(key(.wordAndThreeKana, word, kana.prefix(3))) }
                 let before = runs[index - 1]
                 // The end of a compound says what it is
                 let beforeWord = before.word.suffix(2)
-                body(key(.kanaBefore, before.kana.isEmpty ? beforeWord : before.kana.suffix(2), word))
+                if !onlyPairs { body(key(.kanaBefore, before.kana.isEmpty ? beforeWord : before.kana.suffix(2), word)) }
                 if !before.word.isEmpty {
                     body(key(.wordBefore, beforeWord, word))
                     body(key(.wordAndKanaBefore, beforeWord, before.kana.suffix(2), word))
@@ -135,7 +140,7 @@ extension Lattice {
 
     /// The cheapest ways to write the reading (`paths`), put in order with the words that go together and those written before
     func rankedPaths(limit: Int) -> [Path] {
-        var paths = paths(limit: max(limit, 10))
+        var paths = paths(limit: max(limit, 20))
         for index in paths.indices {
             paths[index].cost -= dictionary.wordPairs.bonus(of: paths[index].text, after: context)
             for node in paths[index].nodes where isInContext(nodes[node]) { paths[index].cost -= Self.repeatedWordBonus }

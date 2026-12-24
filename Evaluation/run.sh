@@ -19,8 +19,8 @@ bin="$(swift build -c release --show-bin-path)"
 "$bin/syrinx-dictc" "$work/mozc/src/data" "$work/mozc.syrinxdict" "$here/../Training/pairs.bin"
 python3 "$here/prepare.py" ajimee "$work/ajimee/JWTD_v2/v1/evaluation_items.json" > "$work/ajimee.tsv"
 [ -e "$work/venv" ] || { python3 -m venv "$work/venv"; "$work/venv/bin/pip" install -q sudachipy==0.7.0 sudachidict_core==20261015; }
-for set in everyday tatoeba rohan; do grep -v '^#' "$here/$set.tsv" > "$work/$set.tsv"; done
-for set in everyday tatoeba rohan ajimee; do
+for set in everyday homophones tatoeba rohan; do grep -v '^#' "$here/$set.tsv" > "$work/$set.tsv"; done
+for set in everyday homophones tatoeba rohan ajimee; do
   cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" > "$work/$set.out"
   echo "$set: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.out" --spelling)"
   echo "$set: $(cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --time)"

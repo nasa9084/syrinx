@@ -45,6 +45,6 @@ let saved = try JSONEncoder().encode(converter.history)  // 次の起動時に c
 
 ## 辞書のライセンス
 
-コードにMozcのデータは含まない。Mozcのデータから作った辞書を配るときは、Mozc（BSD-3-Clause）と、`src/data/dictionary_oss/README.txt` にあるIPAdicとICOTの条件文を必ず付ける。語の組み合わせの重み（[Training](Training/README.md)）は、TatoebaとWikipediaの文から学んだもの。Releasesの辞書には、これらの文を `LICENSE-dictionary.txt` として付けている。
+コードにMozcのデータは含まない。Mozcのデータから作った辞書を配るときは、Mozc（BSD-3-Clause）と、`src/data/dictionary_oss/README.txt` にあるIPAdicとICOTの条件文を必ず付ける。語の組み合わせの重み（[Training](Training/README.md)）は、Tatoeba、Wikipedia、JESC（映画などの字幕）の文から学んだもの。Releasesの辞書には、これらの文を `LICENSE-dictionary.txt` として付けている。
 
 このリポジトリのコードはMIT License。
