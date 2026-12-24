@@ -10,12 +10,14 @@ curl -L https://downloads.tatoeba.org/exports/per_language/jpn/jpn_sentences.tsv
 # https://huggingface.co/datasets/wikimedia/wikipedia の 20231101.ja から、00000 と 00009 の2つ
 python3 Training/prepare.py jpn_sentences.tsv train-00000-of-00015.parquet train-00009-of-00015.parquet \
   --without Evaluation/{everyday,tatoeba,rohan}.tsv .build/evaluation/ajimee.tsv > examples.tsv
-swift run -c release syrinx-train .build/evaluation/mozc.syrinxdict Training/pairs.bin examples.tsv
+swift run -c release syrinx-train .build/evaluation/mozc.syrinxdict Training/pairs.bin examples.tsv Training/counters.tsv{,,}
 Evaluation/run.sh
 ```
 
 - 学習に使う辞書は、`pairs.bin` を入れたものでも入れていないものでもよい。入っている重みは使わない
 - Tatoebaの文はWikipediaより日常の入力に近いので、3回ずつ数える。Wikipediaの文を増やすと、書き言葉の正解率は上がるが、日常の入力では下がった
+- 数字は、どの数でも同じ特徴として扱う。数字は読みに入れず、読みの前の文にだけ置く（「2」と打った後の「ごう」）
+- `counters.tsv` は、「合」を米や酒と一緒に使う自作の例。Wikipediaには「号」が多く「合」がほとんどないので、足さないと「米を2合」が「米を2号」になる。3回ずつ数えると、前後に手がかりのない「2ごう」の順番は変わらない
 - 採点の問題と8文字以上重なる文は、学習に使わない。`tatoeba.tsv` は学習と同じTatoebaの文なので、ほかの問題より高めに出る
 - 特徴を変えたら、必ず学習し直す。前の重みとは合わなくなる
 

@@ -18,9 +18,16 @@ struct Lattice {
         var previous: Int32
 
         static let passthrough: Int32 = -1
+        /// Characters that make up a word in katakana that is in no dictionary
+        static let katakana = Int32.min
         /// Words from the user's dictionary count down from here
         static let firstUserWord: Int32 = -2
     }
+
+    private static let longestKatakana = 12
+    /// Dear enough for words of the dictionary to win whenever they make up the reading
+    private static let katakanaCost: Int32 = 4_000
+    private static let katakanaCharacterCost: Int32 = 2_000
 
     private struct Cursor {
         var start: Int32
@@ -118,6 +125,7 @@ struct Lattice {
             }
         }
         addPassthrough(end: end)
+        addKatakana(end: end)
 
         var best: [UInt16: Exit] = [:]
         for index in columns[end - 1].nodeEnd..<nodes.count {
@@ -218,6 +226,38 @@ struct Lattice {
         add(start: start, end: end, word: Node.passthrough, left: pos, right: pos, cost: cost)
     }
 
+    // MARK: - Words in katakana
+
+    /// Whether the character at a position is one that hardly any but foreign words have: ー, ぱ, and the small vowels of ふぁ or てぃ.
+    /// くーばねてす is one word, not クーバ and 寝
+    private func isForeign(at position: Int) -> Bool {
+        switch reading[position] {
+        case 0x30FC, 0x3071, 0x3074, 0x3077, 0x307A, 0x307D, 0x3094: true
+        case 0x3041, 0x3043, 0x3045, 0x3047, 0x3049:
+            position > 0 && Self.beforeSmallVowels.contains(reading[position - 1])
+        default: false
+        }
+    }
+
+    private static let beforeSmallVowels = Array("うくぐしじちつてとどふゔ".utf16)
+    /// Small characters, ー, を and ん
+    private static let neverFirst = Array("ーぁぃぅぇぉっゃゅょゎをん".utf16)
+
+    private mutating func addKatakana(end: Int) {
+        // A drawn-out adjective: さむーい
+        if end >= 2, reading[(end - 2)..<end].elementsEqual("ーい".utf16) { return }
+        let pos = dictionary.fallbackPOS.unknown
+        var isForeign = false
+        for start in (max(0, end - Self.longestKatakana)..<end).reversed() {
+            let unit = reading[start]
+            guard (0x3041...0x3096).contains(unit) || unit == 0x30FC else { return }
+            isForeign = isForeign || self.isForeign(at: start)
+            guard isForeign, end - start >= 3, !Self.neverFirst.contains(unit) else { continue }
+            let cost = Self.katakanaCost + Self.katakanaCharacterCost * Int32(end - start)
+            add(start: start, end: end, word: Node.katakana, left: pos, right: pos, cost: cost)
+        }
+    }
+
     // MARK: - Text
 
     func appendText(of node: Node, to text: inout [UInt16]) {
@@ -227,6 +267,8 @@ struct Lattice {
     private func appendText(ofWord word: Int32, reading: ArraySlice<UInt16>, to text: inout [UInt16]) {
         if word == Node.passthrough {
             text.append(contentsOf: reading)
+        } else if word == Node.katakana {
+            text.append(contentsOf: reading.map(katakana))
         } else if word <= Node.firstUserWord {
             text.append(contentsOf: userDictionary.entries[Int(Node.firstUserWord - word)].text)
         } else {

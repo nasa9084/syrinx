@@ -107,9 +107,10 @@ public final class Converter {
                 let node = lattice.nodes[index]
                 var surface: [UInt16] = []
                 lattice.appendText(of: node, to: &surface)
+                let isNew = node.word == Lattice.Node.katakana
                 let word = ConversionHistory.Word(
                     reading: String(decoding: units[Int(node.start)..<Int(node.end)], as: UTF16.self),
-                    text: String(decoding: surface, as: UTF16.self), left: node.left, right: node.right)
+                    text: String(decoding: surface, as: UTF16.self), left: isNew ? 0 : node.left, right: isNew ? 0 : node.right, isNew: isNew)
                 words.append(word)
                 // Particles and endings would come up where they do not belong
                 let startsPhrase = previous.map { dictionary.isPhraseBoundary(right: $0.right, left: node.left) } ?? true
