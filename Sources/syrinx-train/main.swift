@@ -2,12 +2,15 @@ import Foundation
 import Syrinx
 import SyrinxDictionaryCompiler
 
-// Learns which words go together from sentences: syrinx-train <dictionary> <output> <file>...
+// Learns which words go together from sentences: syrinx-train <dictionary> <output> <file>... [--homophones <file>...]
 // Each line of the files is the text before, a reading and how it is written, separated by tabs.
 //
 // For each line, the converter's best candidates are what could be written, and the line says which is right. The weights of the
 // features (WordPairs) are fitted to make the right one the likeliest (logistic regression over the candidates, on top of the
 // dictionary's own costs). L1 regularization leaves most of them at 0.
+//
+// The files after --homophones only teach which word is meant, not how people like to write it or how common it is: there are
+// many more sentences of films and of Wikipedia than of what people type.
 let candidateLimit = 20
 /// A difference of this much in cost makes a candidate e times likelier
 let costScale: Float = 500
@@ -18,12 +21,17 @@ let rounds = 4
 let minimumCount = 5
 
 guard CommandLine.arguments.count >= 4 else {
-    FileHandle.standardError.write(Data("usage: syrinx-train <dictionary> <output> <file>...\n".utf8))
+    FileHandle.standardError.write(Data("usage: syrinx-train <dictionary> <output> <file>... [--homophones <file>...]\n".utf8))
     exit(64)
 }
 let dictionary = try ConversionDictionary(contentsOf: URL(filePath: CommandLine.arguments[1]))
 let threads = ProcessInfo.processInfo.activeProcessorCount
 func log(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+
+/// The kanji and katakana of a text
+func wordCharacters(_ text: [UInt16]) -> Set<UInt16> {
+    Set(text.filter { (0x4E00...0x9FFF).contains($0) || (0x30A1...0x30FA).contains($0) })
+}
 
 /// Lines with their candidates. Candidate i has the features features[starts[i]..<starts[i + 1]], and line j the candidates
 /// lines[j]..<lines[j + 1]
@@ -36,17 +44,26 @@ struct Examples {
     var answers: [Int] = []
     var read = 0
 
-    mutating func add(_ line: Substring) {
+    mutating func add(_ line: Substring, homophones: Bool) {
         let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         guard fields.count >= 3 else { return }
         read += 1
-        let candidates = dictionary.unrankedTexts(for: fields[1], after: fields[0], limit: candidateLimit)
+        var candidates = dictionary.unrankedTexts(for: fields[1], after: fields[0], limit: candidateLimit)
         let text = Array(fields[2].utf16)
+        if homophones {
+            // One that only has more or less of it in kana is the same words
+            let characters = wordCharacters(text)
+            candidates.removeAll {
+                guard $0.text != text else { return false }
+                let others = wordCharacters($0.text)
+                return others.isSubset(of: characters) || characters.isSubset(of: others)
+            }
+        }
         guard candidates.count > 1, let answer = candidates.firstIndex(where: { $0.text == text }) else { return }
         let context = Array(fields[0].utf16)
         let all = candidates.map { candidate in
             var keys: [UInt32] = []
-            WordPairs.forEachFeature(of: candidate.text, after: context) { keys.append($0) }
+            WordPairs.forEachFeature(of: candidate.text, after: context, onlyPairs: homophones) { keys.append($0) }
             return keys
         }
         // What every candidate has tells nothing
@@ -68,16 +85,24 @@ final class Box<Value>: @unchecked Sendable {
 }
 
 var inputs: [Substring] = []
+var plainCount: Int?
 for path in CommandLine.arguments[3...] {
+    if path == "--homophones" {
+        plainCount = inputs.count
+        continue
+    }
     inputs += try String(contentsOf: URL(filePath: path), encoding: .utf8).split(separator: "\n")
 }
 // Every thread gets some of each file, in the same order each time
 let input = inputs
+let homophones = (plainCount ?? inputs.count)..<inputs.count
 let parts = Box([Examples](repeating: Examples(), count: threads))
 let lock = NSLock()
 DispatchQueue.concurrentPerform(iterations: threads) { thread in
     var examples = Examples()
-    for index in stride(from: thread, to: input.count, by: threads) { examples.add(input[index]) }
+    for index in stride(from: thread, to: input.count, by: threads) {
+        examples.add(input[index], homophones: homophones.contains(index))
+    }
     lock.withLock { parts.value[thread] = examples }
 }
 let count = parts.value.reduce(0) { $0 + $1.answers.count }

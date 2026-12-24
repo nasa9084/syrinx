@@ -42,8 +42,9 @@ jobs:
           swift run -c release syrinx-dictc mozc/src/data out/mozc.syrinxdict Training/pairs.bin
           {
             echo "mozc.syrinxdict is built from the data of Mozc (https://github.com/google/mozc, commit $(cat MOZC_COMMIT))."
-            echo "The weights for the words that go together were learned from sentences of Tatoeba (https://tatoeba.org, CC BY 2.0 FR)"
-            echo "and of the Japanese Wikipedia (https://ja.wikipedia.org, CC BY-SA). They hold no text."
+            echo "The weights for the words that go together were learned from sentences of Tatoeba (https://tatoeba.org, CC BY 2.0 FR),"
+            echo "of the Japanese Wikipedia (https://ja.wikipedia.org, CC BY-SA) and of JESC, the Japanese-English Subtitle Corpus"
+            echo "(https://nlp.stanford.edu/projects/jesc/, CC BY-SA 4.0). They hold no text."
             echo
             echo "==== Mozc ===="
             cat mozc/LICENSE

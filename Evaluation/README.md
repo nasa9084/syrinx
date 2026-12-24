@@ -7,6 +7,7 @@
 | 問題 | 中身 | 作り方 |
 |---|---|---|
 | `everyday.tsv` | 普段の会話や仕事の文60問。Claudeが、変換結果を見る前に作った | そのまま使う |
+| `homophones.tsv` | 同音異義語と、助詞を省いた短い話し言葉169問。Claudeが作った。`Training/phrases.tsv` と同じ種類の間違いを確かめるもので、エンジン同士の比較には使わない | そのまま使う |
 | `tatoeba.tsv` | 日常文1000問。Tatoebaの文のうち、ふりがなを人が確かめたもの（CC BY 2.0 FR） | `python3 prepare_public.py tatoeba …` |
 | `rohan.tsv` | 難しい語の多い書き言葉300問。ROHANコーパスの文（CC0） | `python3 prepare_public.py rohan …` |
 | `user-sentences.tsv` | ユーザー辞書の語を使う文41問。`user-words.tsv` の40語を登録して変換する。Claudeが、変換結果を見る前に作った | そのまま使う |
