@@ -46,7 +46,7 @@ package struct WordPairs {
     // MARK: - Features
 
     private enum Kind: UInt32 {
-        case wordAndKana = 1, wordAndTwoKana, kanaBefore, wordBefore, wordAndKanaBefore, kanaAfterCharacter, kana
+        case wordAndKana = 1, wordAndTwoKana, kanaBefore, wordBefore, wordAndKanaBefore, kanaAfterCharacter, kana, wordBeforeNumber
     }
 
     private enum CharacterClass {
@@ -62,6 +62,8 @@ package struct WordPairs {
             }
         }
     }
+
+    private static func isDigit(_ unit: UInt16) -> Bool { (0x30...0x39).contains(unit) || (0xFF10...0xFF19).contains(unit) }
 
     private struct Run {
         var word: Range<Int>
@@ -89,7 +91,13 @@ package struct WordPairs {
         func key(_ kind: Kind, _ parts: Range<Int>...) -> UInt32 {
             var hash: UInt64 = 0xCBF2_9CE4_8422_2325 ^ UInt64(kind.rawValue)
             for part in parts {
-                for index in part { hash = (hash ^ UInt64(units[index])) &* 0x100_0000_01B3 }
+                var isNumber = false
+                for index in part {
+                    // What follows a number has little to do with which one it is
+                    let isDigit = Self.isDigit(units[index])
+                    if !(isDigit && isNumber) { hash = (hash ^ (isDigit ? 0x30 : UInt64(units[index]))) &* 0x100_0000_01B3 }
+                    isNumber = isDigit
+                }
                 hash = (hash ^ 0x1_0000) &* 0x100_0000_01B3
             }
             hash = (hash ^ hash >> 32) &* 0x9E37_79B9_7F4A_7C15
@@ -107,6 +115,10 @@ package struct WordPairs {
                 if !before.word.isEmpty {
                     body(key(.wordBefore, beforeWord, word))
                     body(key(.wordAndKanaBefore, beforeWord, before.kana.suffix(2), word))
+                    // 米を2合, but 2号
+                    if index >= 2, before.kana.isEmpty, before.word.allSatisfy({ Self.isDigit(units[$0]) }) {
+                        body(key(.wordBeforeNumber, runs[index - 2].word.suffix(2), word))
+                    }
                 }
             }
             if kana.upperBound > context.count, !kana.isEmpty {

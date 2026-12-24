@@ -259,6 +259,27 @@ struct ConverterTests {
         #expect(!converter.candidates(for: "はしをわたる").contains { $0.text.contains("東京") })
     }
 
+    @Test func writesUnknownForeignWordsInKatakana() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.candidates(for: "ふぁはしあを").first?.text == "ファハシアを")
+        // Nothing foreign about it
+        #expect(!converter.candidates(for: "ぬめりを").contains { $0.text == "ヌメリを" })
+        #expect(!converter.candidates(for: "さむーい").prefix(1).contains { $0.text == "サムーイ" })
+    }
+
+    @Test func learnsAnUnknownForeignWordInsideAReading() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("ファハシアを渡る", for: "ふぁはしあをわたる")
+        #expect(converter.candidates(for: "ふぁはしあ").first?.text == "ファハシア")
+        #expect(converter.candidates(for: "ふぁはしあは").first?.text == "ファハシアは")
+    }
+
+    @Test func takesAllNumbersForTheSameInWordPairs() throws {
+        let weights = features(of: "箸を", not: "橋を", after: "2")
+        let converter = Converter(dictionary: try makeDictionary(pairs: weights.sorted { $0.key < $1.key }))
+        #expect(converter.candidates(for: "はしを", after: "38").first?.text == "箸を")
+    }
+
     @Test func leavesOutSuppressedWords() {
         let converter = Converter(dictionary: dictionary)
         converter.learn("橋", for: "はし")
