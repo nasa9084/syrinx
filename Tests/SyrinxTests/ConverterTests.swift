@@ -267,6 +267,8 @@ struct ConverterTests {
             converter.candidates(for: "かつこう", corrects: true).first
                 == Candidate(text: "学校", reading: "がっこう", readingLength: 4, kind: .correction))
         #expect(converter.candidates(for: "かっこうをわたる", corrects: true).first?.text == "学校を渡る")
+        // One mark for another
+        #expect(converter.candidates(for: "がづこう", corrects: true).first?.text == "学校")
         // ご is never taken for こ
         #expect(!converter.candidates(for: "がつごう", corrects: true).contains { $0.text == "学校" })
         // As typed, when that is as likely
