@@ -177,11 +177,14 @@ public final class Converter {
             // The same text is not worth offering twice, whatever its kind
             var key = candidate
             key.kind = .conversion
+            key.reading = ""
             if seen.insert(key).inserted { candidates.append(candidate) }
         }
 
         for text in lattice.userDictionary.shortcuts(for: units) { add(text, length: units.count) }
-        let correction = corrects ? self.correction(of: units) : nil
+        // さんじゅっぷ is on its way to 三十分, not wrong for さんじゅっぶ
+        let amounts = predicts ? Rewrites.amounts(beginningWith: units) : []
+        let correction = corrects && amounts.isEmpty ? self.correction(of: units) : nil
         let ranked = lattice.rankedPaths(limit: limit)
         // ブラうさ開く is not worth offering when ブラウザ開く is that much likelier
         let isMistyped = (correction?.gain ?? 0) > Corrections.certainGain
@@ -212,7 +215,7 @@ public final class Converter {
         let earlySymbols = isSymbol ? symbols.texts.count : min(symbols.commonCount, 5)
         // The last phrase is not known either while a correction is likelier
         let isLikelyMistyped = (correction?.gain ?? 0) > Corrections.leadingGain
-        let predictions = predicts ? predictions(for: units, best: isLikelyMistyped ? nil : ranked.first) : (user: [], dictionary: [])
+        let predictions = predicts ? predictions(for: units, best: isLikelyMistyped ? nil : ranked.first, amounts: amounts) : (user: [], dictionary: [])
         if let correction, isLikelyMistyped { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Go on the way the text began: 12月25日, not 12月二十五日
         func hasDigits(before text: [UInt16]) -> Bool { (lattice.context.suffix(10) + text).contains(where: Rewrites.isDigit) }
@@ -220,15 +223,17 @@ public final class Converter {
         func addSpelled() {
             guard let spelled else { return }
             let texts = [Rewrites.inKanji(spelled.value), Array(String(spelled.value).utf16)]
-            for text in hasDigits(before: []) ? texts.reversed() : texts { add(text, length: units.count, kind: .number) }
+            for text in spelled.isCertain || hasDigits(before: []) ? texts.reversed() : texts { add(text, length: units.count, kind: .number) }
         }
         if let spelled, spelled.isCertain { addSpelled() }
         for path in paths.prefix(1) {
             let digits = Rewrites.withDigits(path.text)
-            if let digits, hasDigits(before: path.text) { add(digits, length: units.count, kind: .number) }
+            if let digits, Rewrites.prefersDigits(path.text) || hasDigits(before: path.text) { add(digits, length: units.count, kind: .number) }
             add(path.text, length: units.count)
             if let digits { add(digits, length: units.count, kind: .number) }
         }
+        let phrase = SpelledPhrase(units[...])
+        if let phrase, phrase.cost != nil { add(phrase.kanji, length: units.count, kind: .number) }
         for text in Rewrites.numbers(for: reading) { add(Array(text.utf16), length: units.count, kind: .number) }
         if let correction { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Ahead of the other conversions when it is likelier than they are, as when the typed part is no word by itself
@@ -243,6 +248,7 @@ public final class Converter {
             if let digits = Rewrites.withDigits(path.text) { add(digits, length: units.count, kind: .number) }
         }
         addSpelled()
+        if let phrase { for text in [phrase.digits, phrase.kanji] { add(text, length: units.count, kind: .number) } }
         for text in dates { add(Array(text.utf16), length: units.count, kind: .date) }
         for path in paths.prefix(conversionsBeforeSymbols) { add(path.text, length: units.count) }
         for symbol in symbols.texts.prefix(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
@@ -251,7 +257,7 @@ public final class Converter {
         // A single word: every way the dictionary writes it
         addWords(length: units.count, add: add)
         for symbol in symbols.texts.dropFirst(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
-        for phrase in isMistyped ? correction.map { [$0.firstPhrase] } ?? [] : ranked.prefix(3).map({ firstPhrase(of: $0, in: lattice) }) {
+        for phrase in isMistyped ? correction.map({ [$0.firstPhrase] }) ?? [] : ranked.prefix(3).map({ firstPhrase(of: $0, in: lattice) }) {
             guard phrase.length < units.count else { continue }
             add(phrase.text, length: phrase.length, kind: isMistyped ? .correction : .conversion, reading: phrase.reading)
             if !isMistyped { addWords(length: phrase.length, add: add) }
@@ -277,10 +283,13 @@ public final class Converter {
         return (path.text, path.nodes.flatMap { correcting.reading(of: correcting.nodes[$0]) }, gain, firstPhrase(of: path, in: correcting))
     }
 
+    /// How much dearer than what is typed a word that goes on past it may be (measured on the beginnings of sentences)
+    private static let farFromTyped: Int32 = 2_000
+
     private typealias Prediction = (text: [UInt16], reading: [UInt16], cost: Int32)
 
     /// Words that go on past the reading, or past its last phrase: those of the user, and those of the dictionary
-    private func predictions(for units: [UInt16], best: Path?) -> (user: [Prediction], dictionary: [Prediction]) {
+    private func predictions(for units: [UInt16], best: Path?, amounts: [(text: [UInt16], reading: [UInt16])]) -> (user: [Prediction], dictionary: [Prediction]) {
         // Too many words begin with one character to guess which
         guard units.count >= 2 else { return ([], []) }
         let reading = String(decoding: units, as: UTF16.self)
@@ -303,6 +312,8 @@ public final class Converter {
                 let reading = dictionary.reading(ofWord: word.word)
                 var surface: [UInt16] = []
                 dictionary.appendSurface(ofWord: word.word, reading: reading[...], to: &surface)
+                // 一番近い for いちばん and 一応正しい for いちおう are words, but hardly ever the one being typed
+                guard cost + word.cost - lattice.leastCost < Self.farFromTyped else { return nil }
                 if userDictionary.suppresses(surface, for: reading) || !Rewrites.canPredict(surface, afterNumberIn: before) { return nil }
                 let text = before + surface
                 // The more is still to be typed, the less sure it is. Without this, predictions push down the words typed in full
@@ -323,9 +334,15 @@ public final class Converter {
             }
             if let before {
                 predictions = words(
-                    after: before.text, start: Int(before.node.end), right: before.node.right, cost: before.node.pathCost
-                ).filter { $0.cost - lattice.leastCost < Lattice.farFromBest }
+                    after: before.text, start: Int(before.node.end), right: before.node.right, cost: before.node.pathCost)
             }
+        }
+        predictions = amounts.filter { !userDictionary.suppressesPart(of: $0.text, for: $0.reading) }.map { ($0.text, $0.reading, Int32.min) } + predictions
+        // 二十五日 as well as 25日. What the user chose comes first
+        user = user.flatMap { word in Rewrites.bothForms(of: word.text).map { ($0, word.reading, word.cost) } }
+        predictions = predictions.flatMap { word in
+            let texts = Rewrites.bothForms(of: word.text)
+            return (Rewrites.prefersDigits(word.text) ? texts.reversed() : texts).map { ($0, word.reading, word.cost) }
         }
         return (user, predictions)
     }
