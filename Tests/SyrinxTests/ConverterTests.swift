@@ -5,7 +5,9 @@ import Testing
 @testable import Syrinx
 
 /// A small made-up dictionary: 1 is a noun, 2 a particle, 3 a verb
-private func makeDictionary(pairs: [(key: UInt32, weight: Int8)] = []) throws -> ConversionDictionary {
+private func makeDictionary(
+    pairs: [(key: UInt32, weight: Int8)] = [], nouns: [(reading: String, surface: String, cost: Int)] = []
+) throws -> ConversionDictionary {
     let count = 4
     var connection = [Int16](repeating: 1000, count: count * count)
     connection[1 * count + 2] = 0  // noun → particle
@@ -24,6 +26,7 @@ private func makeDictionary(pairs: [(key: UInt32, weight: Int8)] = []) throws ->
     add("わたる", "渡る", 3, 100)
     add("わたる", "ワタル", 1, 150)
     add("にち", "日", 1, 100)
+    for noun in nouns { add(noun.reading, noun.surface, 1, noun.cost) }
     builder.fallbackPOS = (1, 1, 1)
     builder.userForms = [
         UserForm(kind: .noun, ending: 0, pos: 1, suffix: []),
@@ -109,6 +112,26 @@ struct ConverterTests {
         #expect(Array(texts.prefix(3)) == ["橋", "箸", "端"])
         #expect(texts.suffix(2) == ["はし", "ハシ"])
         #expect(Set(texts).count == texts.count)
+    }
+
+    @Test func leavesOutWhatHardlyAnyoneMeans() throws {
+        let converter = Converter(dictionary: try makeDictionary(nouns: [("はし", "嘴", 3000), ("を", "緒", 900)]))
+        func texts(_ reading: String, corrects: Bool = false) -> [String] {
+            converter.candidates(for: reading, corrects: corrects).filter { $0.readingLength == reading.utf16.count }.map(\.text)
+        }
+        // A rare word is offered by itself, but not as a part of a longer text
+        #expect(texts("はし").contains("嘴"))
+        #expect(converter.candidates(for: "はしをわたる").contains { $0.text == "箸を渡る" })
+        #expect(!texts("はしを").contains("嘴を"))
+        // A particle is not written as another word, unless it is typed alone
+        #expect(texts("を").contains("緒"))
+        #expect(texts("はしを").contains("端を"))
+        #expect(!texts("はしを").contains { $0.contains("緒") })
+        // Nothing is made of a mistyped reading but the reading itself
+        #expect(texts("かつこうを", corrects: true) == ["学校を", "かつこうを", "カツコウヲ"])
+        // What was chosen is offered all the same
+        converter.learn("橋緒", for: "はしを")
+        #expect(texts("はしを").contains("橋緒"))
     }
 
     @Test func offersTheFirstPhraseWithItsLength() {
@@ -244,6 +267,8 @@ struct ConverterTests {
             converter.candidates(for: "かつこう", corrects: true).first
                 == Candidate(text: "学校", reading: "がっこう", readingLength: 4, kind: .correction))
         #expect(converter.candidates(for: "かっこうをわたる", corrects: true).first?.text == "学校を渡る")
+        // One mark for another
+        #expect(converter.candidates(for: "がづこう", corrects: true).first?.text == "学校")
         // ご is never taken for こ
         #expect(!converter.candidates(for: "がつごう", corrects: true).contains { $0.text == "学校" })
         // As typed, when that is as likely

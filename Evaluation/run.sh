@@ -60,12 +60,14 @@ for part in full half; do
 done
 python3 "$here/predict.py" score "$work/words.tsv" "$work/words.full.out" "$work/words.half.out"
 
-# A mark left out (か for が) must be put back, and readings typed as they should be must stay as they are
+# A mark left out (か for が) or taken for another (ば for ぱ) must be put back, and readings typed as they should be must stay as they are
 for set in tatoeba words; do
   python3 "$here/marks.py" "$work/$set.tsv" > "$work/$set.marks.tsv"
-  for kind in "" .marks; do
+  python3 "$here/marks.py" "$work/$set.tsv" --swap > "$work/$set.swap.tsv"
+  for kind in "" .marks .swap; do
     awk -F'\t' '{ print $1 "\t" $3 }' "$work/$set$kind.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --correct > "$work/$set$kind.correct.out"
   done
   echo "$set, corrected: $("$work/venv/bin/python" "$here/score.py" "$work/$set.tsv" "$work/$set.correct.out" --spelling)"
   echo "$set without a mark, corrected: $("$work/venv/bin/python" "$here/score.py" "$work/$set.marks.tsv" "$work/$set.marks.correct.out" --spelling)"
+  echo "$set with another mark, corrected: $("$work/venv/bin/python" "$here/score.py" "$work/$set.swap.tsv" "$work/$set.swap.correct.out" --spelling)"
 done

@@ -181,7 +181,11 @@ public final class Converter {
         }
 
         for text in lattice.userDictionary.shortcuts(for: units) { add(text, length: units.count) }
-        let paths = lattice.rankedPaths(limit: limit)
+        let correction = corrects ? self.correction(of: units) : nil
+        let ranked = lattice.rankedPaths(limit: limit)
+        // ブラうさ開く is not worth offering when ブラウザ開く is that much likelier
+        let isMistyped = (correction?.gain ?? 0) > Corrections.certainGain
+        let paths = isMistyped ? ranked.filter { $0.nodes.count == 1 } : lattice.withoutUnlikely(ranked)
         // What followed the same word before is a better guess than what was chosen last
         if let best = paths.first, historyIndex.pairBonus(context: lattice.context, word: lattice.nodes[best.nodes[0]].word) > 0 {
             add(best.text, length: units.count)
@@ -206,9 +210,10 @@ public final class Converter {
             conversionsBeforeSymbols += 1
         }
         let earlySymbols = isSymbol ? symbols.texts.count : min(symbols.commonCount, 5)
-        let predictions = predicts ? predictions(for: units, best: paths.first) : (user: [], dictionary: [])
-        let correction = corrects ? self.correction(of: units) : nil
-        if let correction, correction.isLikely { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
+        // The last phrase is not known either while a correction is likelier
+        let isLikelyMistyped = (correction?.gain ?? 0) > Corrections.leadingGain
+        let predictions = predicts ? predictions(for: units, best: isLikelyMistyped ? nil : ranked.first) : (user: [], dictionary: [])
+        if let correction, isLikelyMistyped { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Go on the way the text began: 12月25日, not 12月二十五日
         func hasDigits(before text: [UInt16]) -> Bool { (lattice.context.suffix(10) + text).contains(where: Rewrites.isDigit) }
         let spelled = Rewrites.spelledNumber(units[...])
@@ -227,7 +232,7 @@ public final class Converter {
         for text in Rewrites.numbers(for: reading) { add(Array(text.utf16), length: units.count, kind: .number) }
         if let correction { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Ahead of the other conversions when it is likelier than they are, as when the typed part is no word by itself
-        let likely = predictions.dictionary.filter { paths.count < 2 || $0.cost < paths[1].cost }
+        let likely = predictions.dictionary.filter { ranked.count < 2 || $0.cost < ranked[1].cost }
         // One form of the date can be seen without scrolling. More would push out the words
         let dates = now.map { Rewrites.dates(for: reading, now: $0) } ?? []
         for text in dates.prefix(1) { add(Array(text.utf16), length: units.count, kind: .date) }
@@ -246,11 +251,10 @@ public final class Converter {
         // A single word: every way the dictionary writes it
         addWords(length: units.count, add: add)
         for symbol in symbols.texts.dropFirst(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
-        for path in paths.prefix(3) {
-            let phrase = firstPhrase(of: path)
+        for phrase in isMistyped ? correction.map { [$0.firstPhrase] } ?? [] : ranked.prefix(3).map({ firstPhrase(of: $0, in: lattice) }) {
             guard phrase.length < units.count else { continue }
-            add(phrase.text, length: phrase.length)
-            addWords(length: phrase.length, add: add)
+            add(phrase.text, length: phrase.length, kind: isMistyped ? .correction : .conversion, reading: phrase.reading)
+            if !isMistyped { addWords(length: phrase.length, add: add) }
         }
         add(units, length: units.count, kind: .reading)
         add(units.map(katakana), length: units.count, kind: .reading)
@@ -258,7 +262,7 @@ public final class Converter {
     }
 
     /// The best way to write the reading with marks added to it, if that makes it likelier than as it was typed
-    private func correction(of units: [UInt16]) -> (text: [UInt16], reading: [UInt16], isLikely: Bool)? {
+    private func correction(of units: [UInt16]) -> (text: [UInt16], reading: [UInt16], gain: Int32, firstPhrase: FirstPhrase)? {
         var correcting = self.correcting.flatMap { $0.context == lattice.context ? $0 : nil }
             ?? Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex, context: lattice.context, corrects: true)
         // Not kept twice, so that it is changed in place
@@ -270,7 +274,7 @@ public final class Converter {
         guard gain > 0,
             let path = correcting.rankedPaths(limit: 3).first(where: { $0.nodes.contains { correcting.nodes[$0].isCorrected } })
         else { return nil }
-        return (path.text, path.nodes.flatMap { correcting.reading(of: correcting.nodes[$0]) }, gain > Corrections.leadingGain)
+        return (path.text, path.nodes.flatMap { correcting.reading(of: correcting.nodes[$0]) }, gain, firstPhrase(of: path, in: correcting))
     }
 
     private typealias Prediction = (text: [UInt16], reading: [UInt16], cost: Int32)
@@ -319,7 +323,8 @@ public final class Converter {
             }
             if let before {
                 predictions = words(
-                    after: before.text, start: Int(before.node.end), right: before.node.right, cost: before.node.pathCost)
+                    after: before.text, start: Int(before.node.end), right: before.node.right, cost: before.node.pathCost
+                ).filter { $0.cost - lattice.leastCost < Lattice.farFromBest }
             }
         }
         return (user, predictions)
@@ -371,16 +376,21 @@ public final class Converter {
 
     private static func isHiragana(_ text: String) -> Bool { text.utf16.allSatisfy { (0x3041...0x309F).contains($0) } }
 
-    private func firstPhrase(of path: Path) -> (text: [UInt16], length: Int) {
+    /// `length` counts the characters typed
+    private typealias FirstPhrase = (text: [UInt16], reading: [UInt16], length: Int)
+
+    private func firstPhrase(of path: Path, in lattice: Lattice) -> FirstPhrase {
         var text: [UInt16] = []
+        var reading: [UInt16] = []
         var previous: Lattice.Node?
         for index in path.nodes {
             let node = lattice.nodes[index]
             if let previous, dictionary.isPhraseBoundary(right: previous.right, left: node.left) { break }
             lattice.appendText(of: node, to: &text)
+            reading += lattice.reading(of: node)
             previous = node
         }
-        return (text, previous.map { Int($0.end) } ?? 0)
+        return (text, reading, previous.map { Int($0.end) } ?? 0)
     }
 
     private func addWords(length: Int, add: ([UInt16], Int, Candidate.Kind, [UInt16]?) -> Void) {
