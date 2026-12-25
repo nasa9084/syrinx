@@ -115,7 +115,9 @@ struct ConverterTests {
     }
 
     @Test func leavesOutWhatHardlyAnyoneMeans() throws {
-        let converter = Converter(dictionary: try makeDictionary(nouns: [("はし", "嘴", 3000), ("を", "緒", 900)]))
+        let converter = Converter(dictionary: try makeDictionary(nouns: [
+            ("はし", "嘴", 3000), ("を", "緒", 900), ("はしおき", "箸置き", 200), ("はしくれ", "端くれ", 5000),
+        ]))
         func texts(_ reading: String, corrects: Bool = false) -> [String] {
             converter.candidates(for: reading, corrects: corrects).filter { $0.readingLength == reading.utf16.count }.map(\.text)
         }
@@ -129,6 +131,9 @@ struct ConverterTests {
         #expect(!texts("はしを").contains { $0.contains("緒") })
         // Nothing is made of a mistyped reading but the reading itself
         #expect(texts("かつこうを", corrects: true) == ["学校を", "かつこうを", "カツコウヲ"])
+        // A word that goes on past the reading, but not a rare one
+        let predictions = converter.candidates(for: "はし", predicts: true).filter { $0.kind == .prediction }.map(\.text)
+        #expect(predictions == ["箸置き"])
         // What was chosen is offered all the same
         converter.learn("橋緒", for: "はしを")
         #expect(texts("はしを").contains("橋緒"))
@@ -379,13 +384,40 @@ struct ConverterTests {
             #expect(Rewrites.withDigits(Rewrites.inKanji(value) + "円".utf16).map { String(decoding: $0, as: UTF16.self) }
                 == (value % 10_000 == 0 || value > 10_000 ? "\(value / 10_000)万\(value % 10_000 == 0 ? "" : String(value % 10_000))円" : "\(value)円"))
         }
-        #expect(Converter(dictionary: dictionary).candidates(for: "にじゅうご").prefix(2).map(\.text) == ["二十五", "25"])
+        #expect(Converter(dictionary: dictionary).candidates(for: "にじゅうご").prefix(2).map(\.text) == ["25", "二十五"])
+        // 午前 is no 5000
+        #expect(number("ごぜん") == nil)
+        #expect(number("さんぜんごひゃく") == 3500)
+        #expect(number("ろっぴゃくじゅう") == 610)
+    }
+
+    @Test func readsNumbersWithWhatTheyCount() {
+        func phrase(_ reading: String) -> [String]? {
+            SpelledPhrase(Array(reading.utf16)[...]).map { [$0.digits, $0.kanji].map { String(decoding: $0, as: UTF16.self) } }
+        }
+        #expect(phrase("くじさんじゅっぷん") == ["9時30分", "九時三十分"])
+        #expect(phrase("じゅうじはん") == ["10時半", "十時半"])
+        #expect(phrase("ごぜんくじ") == ["午前9時", "午前九時"])
+        #expect(phrase("ごごじゅうにじごふん") == ["午後12時5分", "午後十二時五分"])
+        #expect(phrase("にさんにち") == ["2、3日", "二、三日"])
+        #expect(phrase("ごろくにん") == ["5、6人", "五、六人"])
+        #expect(phrase("れいてんご") == ["0.5", "〇・五"])
+        #expect(phrase("じゅうにてんさんよん") == ["12.34", "十二・三四"])
+        #expect(phrase("さんぶんのいち") == ["3分の1", "三分の一"])
+        for reading in ["にさん", "しごと", "じゅう", "にじゅうごじ", "てんご", "ぶんのいち", "いちじゅうさん"] { #expect(phrase(reading) == nil) }
+        // Other words too, so they are only offered, and not used in sentences
+        for reading in ["くじ", "さんてんご", "じゅっぷん"] { #expect(SpelledPhrase(Array(reading.utf16)[...])?.cost == nil) }
+
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.candidates(for: "くじさんじゅっぷん").prefix(2).map(\.text) == ["9時30分", "九時三十分"])
+        #expect(converter.candidates(for: "はしをにさんにち").first?.text == "橋を2、3日")
+        #expect(converter.candidates(for: "くじ").contains { $0.text == "9時" && $0.kind == .number })
     }
 
     @Test func leavesOutNumbersCutWrong() {
         func isMixed(_ text: String) -> Bool { Rewrites.hasMixedNumber(Array(text.utf16)) }
-        for text in ["2十五日", "二十5日", "1二月", "2重五日", "二重5日"] { #expect(isMixed(text)) }
-        for text in ["2千円", "5万", "二重三重", "二重", "二十五日", "12月二十五日"] { #expect(!isMixed(text)) }
+        for text in ["2十五日", "二十5日", "1二月", "2重五日", "二重5日", "二十五日2"] { #expect(isMixed(text)) }
+        for text in ["2千円", "5万", "二重三重", "二重", "二十五日", "12月二十五日", "12月2"] { #expect(!isMixed(text)) }
         func numbers(_ text: String) -> [[String]] {
             Rewrites.numbersToKeep(in: Array(text.utf16)).map { $0.map { String(decoding: $0, as: UTF16.self) } }
         }
@@ -399,6 +431,8 @@ struct ConverterTests {
         func canPredict(_ word: String) -> Bool { Rewrites.canPredict(Array(word.utf16), afterNumberIn: Array("二十五".utf16)) }
         #expect(["日", "日間", "日目"].allSatisfy(canPredict))
         #expect(!["日常", "日程度", "似"].contains(where: canPredict))
+        #expect(Rewrites.canPredict(Array("前".utf16), afterNumberIn: Array("3日".utf16)))
+        #expect(!Rewrites.canPredict(Array("前髪".utf16), afterNumberIn: Array("3日".utf16)))
         // Learned by mistake
         converter.learn("二重5日", for: "にじゅうごにち")
         converter.learn("端", for: "はし")
@@ -410,7 +444,13 @@ struct ConverterTests {
         func digits(_ text: String) -> String? { Rewrites.withDigits(Array(text.utf16)).map { String(decoding: $0, as: UTF16.self) } }
         #expect(digits("会議は二十五日の十五時です") == "会議は25日の15時です")
         #expect(digits("一万五千円") == "1万5000円")
-        for text in ["五十嵐", "八百屋", "数十人", "一人", "十分", "二三日", "第三十回", "今日"] { #expect(digits(text) == nil) }
+        #expect(digits("百円") == "100円")
+        #expect(digits("四時に") == "4時に")
+        #expect(digits("十%") == "10%")
+        for text in ["五十嵐", "八百屋", "数十人", "一人", "十分", "二三日", "第三十回", "今日", "一時", "千曲川", "百人一首"] { #expect(digits(text) == nil) }
+        func prefersDigits(_ text: String) -> Bool { Rewrites.prefersDigits(Array(text.utf16)) }
+        for text in ["二十五日", "二十万円", "六十キロ"] { #expect(prefersDigits(text)) }
+        for text in ["百円", "五十音", "四十九日", "二十四の瞳"] { #expect(!prefersDigits(text)) }
     }
 
     @Test func offersSymbols() {

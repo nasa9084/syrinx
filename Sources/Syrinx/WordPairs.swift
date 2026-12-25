@@ -185,7 +185,9 @@ extension Lattice {
         let sound = paths.filter { !Rewrites.hasMixedNumber($0.text) }
         // Three words or more with a counter are a number, even if something learned or written before makes 2重5日 cheaper
         guard let best = sound.first(where: hasSpelledNumber) ?? sound.first else { return paths }
-        let numbers = Rewrites.numbersToKeep(in: best.text)
+        let numbers = Rewrites.numbersToKeep(in: best.text) + best.nodes.compactMap { index in
+            nodes[index].word == Node.number ? SpelledPhrase(reading(of: nodes[index])).map { [$0.digits, $0.kanji] } : nil
+        }
         guard !numbers.isEmpty else { return sound }
         return [best] + sound.filter { path in
             path.text != best.text && Rewrites.has(numbers, path.text)

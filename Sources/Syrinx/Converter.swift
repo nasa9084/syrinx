@@ -177,6 +177,7 @@ public final class Converter {
             // The same text is not worth offering twice, whatever its kind
             var key = candidate
             key.kind = .conversion
+            key.reading = ""
             if seen.insert(key).inserted { candidates.append(candidate) }
         }
 
@@ -220,15 +221,17 @@ public final class Converter {
         func addSpelled() {
             guard let spelled else { return }
             let texts = [Rewrites.inKanji(spelled.value), Array(String(spelled.value).utf16)]
-            for text in hasDigits(before: []) ? texts.reversed() : texts { add(text, length: units.count, kind: .number) }
+            for text in spelled.isCertain || hasDigits(before: []) ? texts.reversed() : texts { add(text, length: units.count, kind: .number) }
         }
         if let spelled, spelled.isCertain { addSpelled() }
         for path in paths.prefix(1) {
             let digits = Rewrites.withDigits(path.text)
-            if let digits, hasDigits(before: path.text) { add(digits, length: units.count, kind: .number) }
+            if let digits, Rewrites.prefersDigits(path.text) || hasDigits(before: path.text) { add(digits, length: units.count, kind: .number) }
             add(path.text, length: units.count)
             if let digits { add(digits, length: units.count, kind: .number) }
         }
+        let phrase = SpelledPhrase(units[...])
+        if let phrase, phrase.cost != nil { add(phrase.kanji, length: units.count, kind: .number) }
         for text in Rewrites.numbers(for: reading) { add(Array(text.utf16), length: units.count, kind: .number) }
         if let correction { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Ahead of the other conversions when it is likelier than they are, as when the typed part is no word by itself
@@ -243,6 +246,7 @@ public final class Converter {
             if let digits = Rewrites.withDigits(path.text) { add(digits, length: units.count, kind: .number) }
         }
         addSpelled()
+        if let phrase { for text in [phrase.digits, phrase.kanji] { add(text, length: units.count, kind: .number) } }
         for text in dates { add(Array(text.utf16), length: units.count, kind: .date) }
         for path in paths.prefix(conversionsBeforeSymbols) { add(path.text, length: units.count) }
         for symbol in symbols.texts.prefix(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
@@ -277,6 +281,9 @@ public final class Converter {
         return (path.text, path.nodes.flatMap { correcting.reading(of: correcting.nodes[$0]) }, gain, firstPhrase(of: path, in: correcting))
     }
 
+    /// How much dearer than what is typed a word that goes on past it may be (measured on the beginnings of sentences)
+    private static let farFromTyped: Int32 = 2_000
+
     private typealias Prediction = (text: [UInt16], reading: [UInt16], cost: Int32)
 
     /// Words that go on past the reading, or past its last phrase: those of the user, and those of the dictionary
@@ -303,6 +310,8 @@ public final class Converter {
                 let reading = dictionary.reading(ofWord: word.word)
                 var surface: [UInt16] = []
                 dictionary.appendSurface(ofWord: word.word, reading: reading[...], to: &surface)
+                // 一番近い for いちばん and 一応正しい for いちおう are words, but hardly ever the one being typed
+                guard cost + word.cost - lattice.leastCost < Self.farFromTyped else { return nil }
                 if userDictionary.suppresses(surface, for: reading) || !Rewrites.canPredict(surface, afterNumberIn: before) { return nil }
                 let text = before + surface
                 // The more is still to be typed, the less sure it is. Without this, predictions push down the words typed in full
@@ -323,8 +332,7 @@ public final class Converter {
             }
             if let before {
                 predictions = words(
-                    after: before.text, start: Int(before.node.end), right: before.node.right, cost: before.node.pathCost
-                ).filter { $0.cost - lattice.leastCost < Lattice.farFromBest }
+                    after: before.text, start: Int(before.node.end), right: before.node.right, cost: before.node.pathCost)
             }
         }
         return (user, predictions)

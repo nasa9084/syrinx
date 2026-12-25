@@ -22,7 +22,7 @@ struct Lattice {
         static let passthrough: Int32 = -1
         /// Characters that make up a word in katakana that is in no dictionary
         static let katakana = Int32.min
-        /// A number spelled out: 二十五 for にじゅうご
+        /// A number spelled out: 二十五 for にじゅうご, or a `SpelledPhrase`
         static let number = Int32.min + 1
         /// Words from the user's dictionary count down from here
         static let firstUserWord: Int32 = -2
@@ -33,8 +33,6 @@ struct Lattice {
     private static let katakanaCost: Int32 = 4_000
     private static let katakanaCharacterCost: Int32 = 2_000
 
-    /// Low enough to win over 二重 and 5 for にじゅうご
-    private static let numberCost: Int32 = 3_000
     /// さんぜんさんびゃくさんじゅうさん
     private static let longestNumber = 20
 
@@ -287,11 +285,15 @@ struct Lattice {
     // MARK: - Numbers spelled out
 
     private mutating func addNumbers(end: Int) {
-        guard end >= 4, Rewrites.numberEndings.contains(reading[end - 1]) else { return }
-        let pos = dictionary.fallbackPOS.number
-        for start in max(0, end - Self.longestNumber)...(end - 4) where Rewrites.numberBeginnings.contains(reading[start]) {
-            guard let number = Rewrites.spelledNumber(reading[start..<end]), number.isCertain else { continue }
-            add(start: start, end: end, word: Node.number, left: pos, right: pos, cost: Self.numberCost)
+        guard end >= 2, SpelledPhrase.canEnd(with: reading[end - 1]) else { return }
+        let pos = dictionary.fallbackPOS
+        for start in max(0, end - Self.longestNumber)...(end - 2) where SpelledPhrase.canBegin(with: reading[start]) {
+            if let number = Rewrites.spelledNumber(reading[start..<end]) {
+                guard number.isCertain else { continue }
+                add(start: start, end: end, word: Node.number, left: pos.number, right: pos.number, cost: SpelledPhrase.certainCost)
+            } else if let cost = SpelledPhrase(reading[start..<end])?.cost {
+                add(start: start, end: end, word: Node.number, left: pos.number, right: pos.unknown, cost: cost)
+            }
         }
     }
 
@@ -316,7 +318,11 @@ struct Lattice {
         } else if word == Node.katakana {
             text.append(contentsOf: reading.map(katakana))
         } else if word == Node.number {
-            if let number = Rewrites.spelledNumber(reading) { text.append(contentsOf: Rewrites.inKanji(number.value)) }
+            if let number = Rewrites.spelledNumber(reading) {
+                text.append(contentsOf: Rewrites.inKanji(number.value))
+            } else if let phrase = SpelledPhrase(reading) {
+                text.append(contentsOf: phrase.digits)
+            }
         } else if word <= Node.firstUserWord {
             text.append(contentsOf: userDictionary.entries[Int(Node.firstUserWord - word)].text)
         } else {
