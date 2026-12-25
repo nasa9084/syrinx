@@ -113,7 +113,18 @@ struct ConverterTests {
     @Test func offersTheFirstPhraseWithItsLength() {
         let candidates = Converter(dictionary: dictionary).candidates(for: "はしをわたる")
         #expect(candidates.contains(Candidate(text: "橋を", reading: "はしを", readingLength: 3, kind: .conversion)))
-        #expect(Converter(dictionary: dictionary).phrases(for: "はしをわたる") == ["橋を", "渡る"])
+    }
+
+    @Test func cutsTheFirstCandidateIntoPhrases() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.phrases(for: "はしをわたる") == [Phrase(text: "橋を", reading: "はしを"), Phrase(text: "渡る", reading: "わたる")])
+        // The one chosen before, not the cheapest
+        converter.learn("端を渡る", for: "はしをわたる")
+        #expect(converter.phrases(for: "はしをわたる").map(\.text) == ["端を", "渡る"])
+        // Not made of words
+        converter.userWords = [UserWord(reading: "はしを", text: "橋を渡ります。", kind: .shortcut)]
+        #expect(converter.phrases(for: "はしを") == [Phrase(text: "橋を渡ります。", reading: "はしを")])
+        #expect(converter.phrases(for: "") == [])
     }
 
     @Test func offersWhatWasChosenForTheReadingFirst() {

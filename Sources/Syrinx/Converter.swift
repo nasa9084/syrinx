@@ -21,6 +21,13 @@ public struct Candidate: Hashable, Sendable {
     public var kind: Kind
 }
 
+/// A part of a conversion that can be converted on its own (bunsetsu): a word and the particles or endings after it
+public struct Phrase: Hashable, Sendable {
+    public var text: String
+    /// The part of the reading it stands for
+    public var reading: String
+}
+
 /// Converts readings in hiragana to text.
 ///
 /// Give it the whole reading each time. What it worked out for the last one is kept, so typing or deleting at the end
@@ -289,19 +296,34 @@ public final class Converter {
         return path.map { String(decoding: $0.text, as: UTF16.self) }
     }
 
-    /// The best conversion cut into phrases (bunsetsu)
-    public func phrases(for reading: String) -> [String] {
-        setReading(Array(reading.utf16), after: "")
-        guard let path = lattice.rankedPaths(limit: 1).first else { return [] }
-        var phrases: [[UInt16]] = [[]]
+    /// The first candidate for the whole reading, cut into phrases (bunsetsu), for converting phrase by phrase.
+    ///
+    /// Their readings together make up the reading. To change where a phrase ends, take the candidates for the new reading of
+    /// that phrase, and the phrases of the rest `after` them
+    public func phrases(for reading: String, after context: String = "") -> [Phrase] {
+        guard let best = candidates(for: reading, after: context, limit: 1).first else { return [] }
+        let text = Array(best.text.utf16)
+        let units = Array(reading.utf16)
+        // A shortcut or a symbol is not made of words
+        guard let path = lattice.path(beginningWith: text), path.text == text else { return [Phrase(text: best.text, reading: reading)] }
+        var phrases: [Phrase] = []
+        var phraseText: [UInt16] = []
+        var start = 0
+        func endPhrase(at end: Int) {
+            phrases.append(
+                Phrase(text: String(decoding: phraseText, as: UTF16.self), reading: String(decoding: units[start..<end], as: UTF16.self)))
+            phraseText = []
+            start = end
+        }
         var previous: Lattice.Node?
         for index in path.nodes {
             let node = lattice.nodes[index]
-            if let previous, dictionary.isPhraseBoundary(right: previous.right, left: node.left) { phrases.append([]) }
-            lattice.appendText(of: node, to: &phrases[phrases.count - 1])
+            if let previous, dictionary.isPhraseBoundary(right: previous.right, left: node.left) { endPhrase(at: Int(node.start)) }
+            lattice.appendText(of: node, to: &phraseText)
             previous = node
         }
-        return phrases.map { String(decoding: $0, as: UTF16.self) }
+        endPhrase(at: units.count)
+        return phrases
     }
 
     /// A single kanji, or only hiragana or only katakana

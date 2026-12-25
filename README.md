@@ -30,6 +30,7 @@ converter.candidates(for: "しか", after: "それ")  // 前にある文を渡�
 converter.candidates(for: "ありが", predicts: true)  // 予測変換。まだ打っていない読みまで含む語（ありがとう）も出す
 converter.candidates(for: "ありかとう", corrects: true)  // 濁点などの付け忘れを補ったほうが自然なら、それも出す
 converter.bestText(for: "はしをわたる", beginningWith: "端")
+converter.phrases(for: "はしをわたる")  // 最初の候補を文節に分ける（橋を／渡る）。パソコンのように文節ごとに変換するときに使う
 converter.userWords = [
     UserWord(reading: "かなりあ", text: "Kanaria"),
     UserWord(reading: "ぐぐる", text: "ググる", kind: .godanVerb),  // ググった、ググらない、なども出る

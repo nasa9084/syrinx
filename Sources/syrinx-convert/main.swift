@@ -51,7 +51,7 @@ if mode == "--time" {
     converter.userWords = userWords
     while let line = readLine() {
         if mode == "--phrases" {
-            print(converter.phrases(for: line).joined(separator: "|"))
+            print(converter.phrases(for: line).map(\.text).joined(separator: "|"))
         } else if mode == "--prefix" {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             print(converter.bestText(for: fields[0], beginningWith: fields.count > 1 ? fields[1] : "") ?? "")
