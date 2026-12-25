@@ -138,8 +138,34 @@ extension Lattice {
     /// How much cheaper a word is when the text before the reading has it already: people go on about the same things
     private static let repeatedWordBonus: Int32 = 1_000
 
-    /// How much dearer than a number with its counter the others may be. 二十回 can be 二十階, but 二十五日 is not 二十五に血
-    private static let farFromNumber: Int32 = 3_000
+    /// How much dearer than the best path the others may be to be worth offering (measured with Evaluation/run.sh)
+    static let farFromBest: Int32 = 2_500
+    /// And those that only write a particle of the best path as another word: さすが2 for さすがに. 保守派 for 保守は is not that far
+    private static let farFromParticle: Int32 = 1_200
+
+    /// Leaves out what hardly anyone means: words pieced together (強は for 今日は) and particles turned into other words.
+    /// A single word stays, however rare. `paths` come from `rankedPaths`
+    func withoutUnlikely(_ paths: [Path]) -> [Path] {
+        guard let best = paths.first else { return [] }
+        let particles = Set(best.nodes.filter { nodes[$0].start > 0 && isCharacterAsTyped(nodes[$0]) }.map { nodes[$0].start })
+        return paths.filter { path in
+            let distance = path.cost - best.cost
+            if path.nodes.count == 1 || distance < Self.farFromParticle { return true }
+            guard distance < Self.farFromBest else { return false }
+            return !path.nodes.contains { index in
+                let node = nodes[index]
+                return node.end == node.start + 1 && particles.contains(node.start) && !isCharacterAsTyped(node)
+            }
+        }
+    }
+
+    /// One hiragana written as it is
+    private func isCharacterAsTyped(_ node: Node) -> Bool {
+        guard node.end == node.start + 1, (0x3041...0x309F).contains(reading[Int(node.start)]) else { return false }
+        var text: [UInt16] = []
+        appendText(of: node, to: &text)
+        return text == [reading[Int(node.start)]]
+    }
 
     /// The cheapest ways to write the reading (`paths`), put in order with the words that go together and those written before
     func rankedPaths(limit: Int) -> [Path] {
@@ -162,7 +188,7 @@ extension Lattice {
         let numbers = Rewrites.numbersToKeep(in: best.text)
         guard !numbers.isEmpty else { return sound }
         return [best] + sound.filter { path in
-            path.text != best.text && path.cost - best.cost < Self.farFromNumber && Rewrites.has(numbers, path.text)
+            path.text != best.text && Rewrites.has(numbers, path.text)
         }
     }
 

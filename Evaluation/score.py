@@ -1,7 +1,8 @@
 """Score the output of a converter: python3 score.py set.tsv output.tsv [--errors] [--spelling]
 
 The output has a line per reading with its candidates separated by tabs, best first.
-Prints how often the 1st candidate and one of the first 10 is accepted, and the character error rate of the 1st.
+Prints how often the 1st candidate and one of the first 10 is accepted, the character error rate of the 1st,
+and how many candidates there are for a reading: the fewer for the same "10 best", the fewer of them are useless.
 With --spelling, another spelling of the same words (下さい and ください) counts as accepted. This needs sudachipy and sudachidict_core.
 """
 import sys, unicodedata
@@ -38,4 +39,4 @@ for (reading, accepted, *_), candidates in zip(items, outputs):
     if "--errors" in sys.argv and not found[0]:
         print(f"{'  ' if any(found) else '✗ '}{candidates[0]}  ← {accepted[0]}")
 n = len(items)
-print(f"{n} items  1st {first / n:.1%}  10 best {ten / n:.1%}  CER {cer / n:.2%}")
+print(f"{n} items  1st {first / n:.1%}  10 best {ten / n:.1%}  CER {cer / n:.2%}  {sum(map(len, outputs)) / n:.1f} candidates")

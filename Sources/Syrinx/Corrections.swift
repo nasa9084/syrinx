@@ -6,6 +6,8 @@ enum Corrections {
     static let cost: Int32 = 1_500
     /// How much cheaper than the reading as it was typed a correction must be to come ahead of it
     static let leadingGain: Int32 = 1_500
+    /// How much cheaper it must be for the ways to write the reading as it was typed to be left out
+    static let certainGain: Int32 = 3_500
 
     /// What a character may stand for with its mark left out: か for が, は for ば and ぱ, つ for づ and っ
     static func marked(_ unit: UInt16) -> [UInt16] { table[unit] ?? [] }

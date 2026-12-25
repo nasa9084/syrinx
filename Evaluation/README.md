@@ -20,6 +20,8 @@ cut -f1 ajimee.tsv | syrinx-convert mozc.syrinxdict > own.tsv
 python3 score.py ajimee.tsv own.tsv --errors --spelling
 ```
 
+1位のほかに、10位までに正解がある割合（10 best）と、1つの読みに出る候補の数の平均（candidates）も出す。候補を減らしても10 bestが下がらなければ、要らない候補だけが減っている。
+
 学習は、`tatoeba.tsv` と `rohan.tsv` で採点する。1問変換するごとに正解を覚えさせて正解率が上がることと、片方をすべて覚えさせてももう片方の正解率が大きく下がらないことを見る。
 
 予測変換は、`tatoeba.tsv` と `rohan.tsv` の正解から取り出した1500語で採点する（`predict.py`）。読みを半分まで打ったときにその語が出る割合と、最後まで打ったときに予測に押し下げられていないことを見る。
