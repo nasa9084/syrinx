@@ -24,6 +24,8 @@ python3 score.py ajimee.tsv own.tsv --errors --spelling
 
 予測変換は、`tatoeba.tsv` と `rohan.tsv` の正解から取り出した1500語で採点する（`predict.py`）。読みを半分まで打ったときにその語が出る割合と、最後まで打ったときに予測に押し下げられていないことを見る。
 
+濁点などの付け忘れは、`tatoeba.tsv` と上の1500語から印（濁点・半濁点・小さい文字）を1つずつ外した読みで採点する（`marks.py`）。補った答えが出る割合と、外していない読みの1位が変わらないことを見る。
+
 `--spelling` を付けると、「下さい」と「ください」、「私達」と「私たち」のような表記の違いを正解に数える（SudachiPyの正規化を使う）。公開データは表記が書き手によって違うので、エンジンの比較にはこちらを使う。まれに別の語（「一目」と「人目」）も同じとみなされる。
 
 `run_mozc.py` はUbuntuのmozc_emacs_helper、`run_azookey.py` はazooKeyのCliToolで同じ問題を変換する。

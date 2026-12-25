@@ -16,6 +16,8 @@ struct Lattice {
         var pathCost: Int32
         /// The word before this one on that path, or -1 at the start of the text
         var previous: Int32
+        /// The word reads differently from what was typed
+        var isCorrected = false
 
         static let passthrough: Int32 = -1
         /// Characters that make up a word in katakana that is in no dictionary
@@ -32,6 +34,8 @@ struct Lattice {
     private struct Cursor {
         var start: Int32
         var node: UInt32
+        /// How many characters on the way are not the ones typed
+        var corrections: Int32 = 0
     }
 
     private struct UserCursor {
@@ -61,6 +65,8 @@ struct Lattice {
     let history: HistoryIndex
     /// The text before the reading
     let context: [UInt16]
+    /// Also lets words match with marks left out (Corrections)
+    let corrects: Bool
     /// How much of the text before the reading matters
     static let contextLength = 300
     /// What the reading can go on from, besides starting anew
@@ -71,12 +77,14 @@ struct Lattice {
 
     init(
         dictionary: ConversionDictionary, userDictionary: UserDictionary = UserDictionary(),
-        history: HistoryIndex = HistoryIndex(), context: [UInt16] = []
+        history: HistoryIndex = HistoryIndex(), context: [UInt16] = [],
+        corrects: Bool = false
     ) {
         self.dictionary = dictionary
         self.userDictionary = userDictionary
         self.history = history
         self.context = context
+        self.corrects = corrects
         endings = dictionary.endings(of: context)
         columns = [Column(nodeEnd: 0, cursors: [], exits: [Exit(right: 0, cost: 0, node: -1)])]
     }
@@ -103,14 +111,24 @@ struct Lattice {
         let code = KanaCode.encode(unit)
 
         var cursors: [Cursor] = []
-        for cursor in columns[end - 1].cursors + [Cursor(start: Int32(end - 1), node: ConversionDictionary.root)] {
-            guard let node = dictionary.child(of: cursor.node, code: code) else { continue }
-            cursors.append(Cursor(start: cursor.start, node: node))
-            guard let words = dictionary.words(at: node) else { continue }
+        func follow(_ cursor: Cursor) {
+            cursors.append(cursor)
+            guard let words = dictionary.words(at: cursor.node) else { return }
             for word in words.start..<words.end {
                 add(
                     start: Int(cursor.start), end: end, word: Int32(word), left: dictionary.leftID(ofWord: word),
-                    right: dictionary.rightID(ofWord: word), cost: dictionary.cost(ofWord: word))
+                    right: dictionary.rightID(ofWord: word), cost: dictionary.cost(ofWord: word) + cursor.corrections * Corrections.cost,
+                    isCorrected: cursor.corrections > 0)
+            }
+        }
+        for cursor in columns[end - 1].cursors + [Cursor(start: Int32(end - 1), node: ConversionDictionary.root)] {
+            if let node = dictionary.child(of: cursor.node, code: code) {
+                follow(Cursor(start: cursor.start, node: node, corrections: cursor.corrections))
+            }
+            guard corrects, cursor.corrections < Corrections.limit else { continue }
+            for other in Corrections.marked(unit) {
+                guard let node = dictionary.child(of: cursor.node, code: KanaCode.encode(other)) else { continue }
+                follow(Cursor(start: cursor.start, node: node, corrections: cursor.corrections + 1))
             }
         }
         var userCursors: [UserCursor] = []
@@ -139,8 +157,8 @@ struct Lattice {
                 exits: best.values.sorted { $0.cost < $1.cost }))
     }
 
-    private mutating func add(start: Int, end: Int, word: Int32, left: UInt16, right: UInt16, cost: Int32) {
-        if userDictionary.suppressesWords, isSuppressed(word, reading: reading[start..<end]) { return }
+    private mutating func add(start: Int, end: Int, word: Int32, left: UInt16, right: UInt16, cost: Int32, isCorrected: Bool = false) {
+        if userDictionary.suppressesWords, isSuppressed(word, reading: isCorrected ? dictionary.reading(ofWord: Int(word))[...] : reading[start..<end]) { return }
         var entry = entry(at: start, left: left)
         let cost = cost - history.bonus(of: word)
         if start == 0 {
@@ -156,7 +174,7 @@ struct Lattice {
         nodes.append(
             Node(
                 start: Int32(start), end: Int32(end), word: word, left: left, right: right, wordCost: cost,
-                pathCost: entry.cost + cost, previous: entry.node))
+                pathCost: entry.cost + cost, previous: entry.node, isCorrected: isCorrected))
     }
 
     private func isSuppressed(_ word: Int32, reading: ArraySlice<UInt16>) -> Bool {
@@ -261,7 +279,16 @@ struct Lattice {
     // MARK: - Text
 
     func appendText(of node: Node, to text: inout [UInt16]) {
-        appendText(ofWord: node.word, reading: reading[Int(node.start)..<Int(node.end)], to: &text)
+        appendText(ofWord: node.word, reading: self.reading(of: node), to: &text)
+    }
+
+    func reading(of node: Node) -> ArraySlice<UInt16> {
+        node.isCorrected ? dictionary.reading(ofWord: Int(node.word))[...] : reading[Int(node.start)..<Int(node.end)]
+    }
+
+    /// The cost of the cheapest path through the whole reading
+    var leastCost: Int32 {
+        nodes(endingAt: reading.count).lazy.map { nodes[$0].pathCost + endCost(right: nodes[$0].right) }.min() ?? .max
     }
 
     private func appendText(ofWord word: Int32, reading: ArraySlice<UInt16>, to text: inout [UInt16]) {

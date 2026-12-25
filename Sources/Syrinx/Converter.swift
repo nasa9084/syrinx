@@ -7,6 +7,8 @@ public struct Candidate: Hashable, Sendable {
         case reading
         /// A word whose reading goes on past what was typed
         case prediction
+        /// A likelier reading than the one typed, with marks that were left out (か for が, つ for っ)
+        case correction
         /// A symbol the reading is the name of, or that is like the one in it
         case symbol
     }
@@ -28,6 +30,8 @@ public final class Converter {
     private var userDictionary = UserDictionary()
     private var historyIndex = HistoryIndex()
     private var lattice: Lattice
+    /// The same reading, with marks added to it
+    private var correcting: Lattice?
     /// The last word learned, which the next one is learned together with
     private var lastWord: ConversionHistory.Word?
 
@@ -57,6 +61,7 @@ public final class Converter {
         userDictionary = UserDictionary(userWords + newWords, forms: dictionary.userForms)
         historyIndex = HistoryIndex(learned, ids: ids)
         lattice = Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex)
+        correcting = nil
     }
 
     /// The ids in the lattice of a learned word
@@ -134,6 +139,7 @@ public final class Converter {
         } else {
             historyIndex.add(words: phraseWords, pairs: pairs, of: learned, ids: ids)
             lattice = Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex)
+            correcting = nil
         }
         lastWord = words.last
     }
@@ -141,8 +147,9 @@ public final class Converter {
     /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself.
     /// Symbols for the whole reading come after a few conversions, or right after the reading when it is a symbol too
     /// What was chosen for the same reading before comes first of all but the shortcuts. `context` is the text before the reading.
-    /// With `predicts`, also offers words that go on past the reading
-    public func candidates(for reading: String, after context: String = "", limit: Int = 10, predicts: Bool = false) -> [Candidate] {
+    /// With `predicts`, also offers words that go on past the reading.
+    /// With `corrects`, also offers the best way to write it with marks added that were left out, if that is likelier
+    public func candidates(for reading: String, after context: String = "", limit: Int = 10, predicts: Bool = false, corrects: Bool = false) -> [Candidate] {
         let units = Array(reading.utf16)
         guard !units.isEmpty else { return [] }
         setReading(units, after: context)
@@ -182,7 +189,10 @@ public final class Converter {
         }
         let earlySymbols = isSymbol ? symbols.texts.count : min(symbols.commonCount, 5)
         let predictions = predicts ? predictions(for: units, best: paths.first) : (user: [], dictionary: [])
+        let correction = corrects ? self.correction(of: units) : nil
+        if let correction, correction.isLikely { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         for path in paths.prefix(1) { add(path.text, length: units.count) }
+        if let correction { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Ahead of the other conversions when it is likelier than they are, as when the typed part is no word by itself
         let likely = predictions.dictionary.filter { paths.count < 2 || $0.cost < paths[1].cost }
         for word in predictions.user + likely { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
@@ -202,6 +212,22 @@ public final class Converter {
         add(units, length: units.count, kind: .reading)
         add(units.map(katakana), length: units.count, kind: .reading)
         return candidates
+    }
+
+    /// The best way to write the reading with marks added to it, if that makes it likelier than as it was typed
+    private func correction(of units: [UInt16]) -> (text: [UInt16], reading: [UInt16], isLikely: Bool)? {
+        var correcting = self.correcting.flatMap { $0.context == lattice.context ? $0 : nil }
+            ?? Lattice(dictionary: dictionary, userDictionary: userDictionary, history: historyIndex, context: lattice.context, corrects: true)
+        // Not kept twice, so that it is changed in place
+        self.correcting = nil
+        correcting.setReading(units)
+        defer { self.correcting = correcting }
+        let gain = lattice.leastCost - correcting.leastCost
+        // Cheaper only with something corrected, so the first of the paths nearly always has it
+        guard gain > 0,
+            let path = correcting.rankedPaths(limit: 3).first(where: { $0.nodes.contains { correcting.nodes[$0].isCorrected } })
+        else { return nil }
+        return (path.text, path.nodes.flatMap { correcting.reading(of: correcting.nodes[$0]) }, gain > Corrections.leadingGain)
     }
 
     private typealias Prediction = (text: [UInt16], reading: [UInt16], cost: Int32)
