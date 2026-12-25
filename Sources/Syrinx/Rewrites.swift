@@ -98,21 +98,25 @@ enum Rewrites {
 
     // MARK: - Numbers in words
 
-    private static let digitReadings: [(reading: String, value: Int)] = [
-        ("いち", 1), ("いっ", 1), ("に", 2), ("さん", 3), ("よん", 4), ("し", 4), ("ご", 5), ("ろく", 6), ("ろっ", 6), ("なな", 7), ("しち", 7),
+    private static let digitReadings: [(reading: [UInt16], value: Int)] = [
+        ("いち", 1), ("いっ", 1), ("に", 2), ("さん", 3), ("よん", 4), ("しち", 7), ("し", 4), ("ご", 5), ("ろく", 6), ("ろっ", 6), ("なな", 7),
         ("はち", 8), ("はっ", 8), ("きゅう", 9), ("く", 9),
-    ]
-    private static let unitReadings: [(reading: String, value: Int)] = [
+    ].map { (Array($0.0.utf16), $0.1) }
+    private static let unitReadings: [(reading: [UInt16], value: Int)] = [
         ("せん", 1000), ("ぜん", 1000), ("ひゃく", 100), ("びゃく", 100), ("ぴゃく", 100), ("じゅう", 10),
-    ]
+    ].map { (Array($0.0.utf16), $0.1) }
+    private static let tenThousand = Array("まん".utf16)
+    /// The characters a number spelled out can begin and end with
+    static let numberBeginnings = Array("いにさよしごろなはきくせひじ".utf16)
+    static let numberEndings = Array("ちにんしごくなう".utf16)
 
     /// The number a whole reading spells out with units: 25 for にじゅうご.
     /// It is certain when it has three words or more. にじゅう (二重), せんに (先に) and さんじゅうし (三銃士) are other words too
-    static func spelledNumber(_ reading: String) -> (value: Int, isCertain: Bool)? {
-        var rest = reading[...]
+    static func spelledNumber(_ reading: ArraySlice<UInt16>) -> (value: Int, isCertain: Bool)? {
+        var rest = reading
         var wordCount = 0
-        func take(_ words: [(reading: String, value: Int)]) -> Int? {
-            guard let word = words.first(where: { rest.hasPrefix($0.reading) }) else { return nil }
+        func take(_ words: [(reading: [UInt16], value: Int)]) -> Int? {
+            guard let word = words.first(where: { rest.starts(with: $0.reading) }) else { return nil }
             rest = rest.dropFirst(word.reading.count)
             wordCount += 1
             return word.value
@@ -134,12 +138,12 @@ enum Rewrites {
             }
         }
         var value = part()
-        if value > 0, rest.hasPrefix("まん") {
-            rest = rest.dropFirst(2)
+        if value > 0, rest.starts(with: tenThousand) {
+            rest = rest.dropFirst(tenThousand.count)
             wordCount += 1
             value = value * 10_000 + part()
         }
-        return rest.isEmpty && wordCount >= 2 ? (value, wordCount >= 3 && !reading.hasSuffix("し")) : nil
+        return rest.isEmpty && wordCount >= 2 ? (value, wordCount >= 3 && reading.last != 0x3057) : nil
     }
 
     private static let kanjiDigits = Array("〇一二三四五六七八九".utf16)
@@ -195,6 +199,52 @@ enum Rewrites {
         guard let after else { return true }
         return counters.contains(after) || largeUnits.contains(after) || !(0x4E00...0x9FFF).contains(after)
     }
+
+    // MARK: - Numbers cut wrong
+
+    /// 重
+    private static let layer: UInt16 = 0x91CD
+
+    /// Whether digits and kanji are mixed in one number, as in 2十五 and 二十5, or 重 stands for 十, as in 二重5日.
+    /// 2千, 5万 and 二重三重 are fine
+    static func hasMixedNumber(_ text: [UInt16]) -> Bool {
+        return text.indices.dropFirst().contains { index in
+            let (first, second) = (text[index - 1], text[index])
+            if isDigit(first) && second != 0x5343 && isKanjiNumber(second) || isKanjiNumber(first) && isDigit(second) { return true }
+            return first == layer && index >= 2 && isNumber(text[index - 2]) && isNumber(second)
+                && !(index + 1 < text.count && text[index + 1] == layer)
+        }
+    }
+
+    /// The numbers in a text that is likely right, which the other ways to write the same reading should have too: 二十五 of
+    /// 二十五日, not 二重5日. Each in all its forms. Without a counter, only those too long to be another word
+    static func numbersToKeep(in text: [UInt16]) -> [[[UInt16]]] {
+        text.indices.filter { isKanjiNumber(text[$0]) && ($0 == 0 || !isKanjiNumber(text[$0 - 1])) }.compactMap { start in
+            let number = text[start...].prefix(while: isKanjiNumber)
+            let hasCounter = number.endIndex < text.count && (counters.contains(text[number.endIndex]) || largeUnits.contains(text[number.endIndex]))
+            // 二重三重
+            if number.endIndex < text.count, text[number.endIndex] == layer { return nil }
+            guard number.count >= (hasCounter ? 2 : 3), let value = value(of: number) else { return nil }
+            return [Array(number), Array(String(value).utf16)] + (value % 1000 == 0 ? [Array("\(value / 1000)千".utf16)] : [])
+        }
+    }
+
+    /// Whether a text has all of `numbers`, in one form or another
+    static func has(_ numbers: [[[UInt16]]], _ text: [UInt16]) -> Bool { numbers.allSatisfy { $0.contains { text.contains($0) } } }
+
+    static func isCounter(_ unit: UInt16) -> Bool { counters.contains(unit) }
+
+    /// Whether a word can be predicted right after a number: 日, 日間 and 日目 after 二十五, but not 日常
+    static func canPredict(_ word: [UInt16], afterNumberIn before: [UInt16]) -> Bool {
+        guard let last = before.last, isNumber(last), let first = word.first else { return true }
+        return isCounter(first) && word.dropFirst().allSatisfy(Array("間目前後".utf16).contains) && word.count <= 2
+    }
+
+    private static func isNumber(_ unit: UInt16) -> Bool { isDigit(unit) || isKanjiNumber(unit) }
+
+    static func isDigit(_ unit: UInt16) -> Bool { (0x30...0x39).contains(unit) }
+
+    private static func isKanjiNumber(_ unit: UInt16) -> Bool { kanjiDigits.contains(unit) || kanjiUnits[unit] != nil }
 
     /// 25 for 二十五. nil for 二三 and the like
     private static func value(of number: ArraySlice<UInt16>) -> Int? {

@@ -130,7 +130,7 @@ public final class Converter {
                 words.append(word)
                 // Particles and endings would come up where they do not belong
                 let startsPhrase = previous.map { dictionary.isPhraseBoundary(right: $0.right, left: node.left) } ?? true
-                if startsPhrase, node.word != Lattice.Node.passthrough {
+                if startsPhrase, node.word != Lattice.Node.passthrough, node.word != Lattice.Node.number {
                     phraseWords.append(word)
                     if !expected.contains([node.start, node.word]) { corrections.insert(word) }
                 }
@@ -186,7 +186,11 @@ public final class Converter {
         if let best = paths.first, historyIndex.pairBonus(context: lattice.context, word: lattice.nodes[best.nodes[0]].word) > 0 {
             add(best.text, length: units.count)
         }
-        for text in (learned.texts[reading] ?? []).reversed() where !userDictionary.suppressesPart(of: Array(text.utf16), for: units) {
+        // Chosen by mistake, 2重五日 would come first for good
+        let numbers = Rewrites.numbersToKeep(in: paths.first?.text ?? [])
+        for text in (learned.texts[reading] ?? []).reversed()
+        where !userDictionary.suppressesPart(of: Array(text.utf16), for: units) && Rewrites.has(numbers, Array(text.utf16))
+            && !Rewrites.hasMixedNumber(Array(text.utf16)) {
             add(Array(text.utf16), length: units.count)
         }
         var symbols = lattice.dictionary.symbols.symbols(for: units)
@@ -205,27 +209,36 @@ public final class Converter {
         let predictions = predicts ? predictions(for: units, best: paths.first) : (user: [], dictionary: [])
         let correction = corrects ? self.correction(of: units) : nil
         if let correction, correction.isLikely { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
-        let spelled = Rewrites.spelledNumber(reading)
+        // Go on the way the text began: 12月25日, not 12月二十五日
+        func hasDigits(before text: [UInt16]) -> Bool { (lattice.context.suffix(10) + text).contains(where: Rewrites.isDigit) }
+        let spelled = Rewrites.spelledNumber(units[...])
         func addSpelled() {
             guard let spelled else { return }
-            add(Rewrites.inKanji(spelled.value), length: units.count, kind: .number)
-            add(Array(String(spelled.value).utf16), length: units.count, kind: .number)
+            let texts = [Rewrites.inKanji(spelled.value), Array(String(spelled.value).utf16)]
+            for text in hasDigits(before: []) ? texts.reversed() : texts { add(text, length: units.count, kind: .number) }
         }
         if let spelled, spelled.isCertain { addSpelled() }
         for path in paths.prefix(1) {
+            let digits = Rewrites.withDigits(path.text)
+            if let digits, hasDigits(before: path.text) { add(digits, length: units.count, kind: .number) }
             add(path.text, length: units.count)
-            if let text = Rewrites.withDigits(path.text) { add(text, length: units.count, kind: .number) }
+            if let digits { add(digits, length: units.count, kind: .number) }
         }
         for text in Rewrites.numbers(for: reading) { add(Array(text.utf16), length: units.count, kind: .number) }
         if let correction { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Ahead of the other conversions when it is likelier than they are, as when the typed part is no word by itself
         let likely = predictions.dictionary.filter { paths.count < 2 || $0.cost < paths[1].cost }
-        for word in predictions.user + likely { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
-        for path in paths.prefix(min(conversionsBeforeSymbols, 3)) { add(path.text, length: units.count) }
-        addSpelled()
-        if let now {
-            for text in Rewrites.dates(for: reading, now: now) { add(Array(text.utf16), length: units.count, kind: .date) }
+        // One form of the date can be seen without scrolling. More would push out the words
+        let dates = now.map { Rewrites.dates(for: reading, now: $0) } ?? []
+        for text in dates.prefix(1) { add(Array(text.utf16), length: units.count, kind: .date) }
+        for word in predictions.user { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
+        for word in likely { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
+        for path in paths.prefix(min(conversionsBeforeSymbols, 3)) {
+            add(path.text, length: units.count)
+            if let digits = Rewrites.withDigits(path.text) { add(digits, length: units.count, kind: .number) }
         }
+        addSpelled()
+        for text in dates { add(Array(text.utf16), length: units.count, kind: .date) }
         for path in paths.prefix(conversionsBeforeSymbols) { add(path.text, length: units.count) }
         for symbol in symbols.texts.prefix(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
         for word in predictions.dictionary { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
@@ -269,7 +282,7 @@ public final class Converter {
         let reading = String(decoding: units, as: UTF16.self)
         func predictions(_ words: [(reading: String, text: String)]) -> [Prediction] {
             words.lazy.map { (Array($0.text.utf16), Array($0.reading.utf16), 0) }
-                .filter { !self.userDictionary.suppressesPart(of: $0.0, for: $0.1) }.prefix(3).map { $0 }
+                .filter { !self.userDictionary.suppressesPart(of: $0.0, for: $0.1) && !Rewrites.hasMixedNumber($0.0) }.prefix(3).map { $0 }
         }
         var user = predictions(learned.texts(beginningWith: reading).map { ($0.reading, $0.text) })
         user += predictions(historyIndex.words(beginningWith: reading, of: learned).map { ($0.reading, $0.text) })
@@ -286,7 +299,7 @@ public final class Converter {
                 let reading = dictionary.reading(ofWord: word.word)
                 var surface: [UInt16] = []
                 dictionary.appendSurface(ofWord: word.word, reading: reading[...], to: &surface)
-                if userDictionary.suppresses(surface, for: reading) { return nil }
+                if userDictionary.suppresses(surface, for: reading) || !Rewrites.canPredict(surface, afterNumberIn: before) { return nil }
                 let text = before + surface
                 // The more is still to be typed, the less sure it is. Without this, predictions push down the words typed in full
                 return (text, units[..<start] + reading, cost + word.cost + Int32(300 * (start + reading.count - units.count)))

@@ -31,6 +31,8 @@ public struct ConversionHistory: Codable, Equatable, Sendable {
     /// The texts chosen for whole readings, the latest last
     private(set) var texts: [String: [String]] = [:]
     private var textTimes: [String: UInt32] = [:]
+    /// How many times each reading was typed, if more than once
+    private var textCounts: [String: UInt32] = [:]
     private var clock: UInt32 = 0
 
     public init() {}
@@ -43,6 +45,7 @@ public struct ConversionHistory: Codable, Equatable, Sendable {
             words[word] = Use(time: clock, isCorrection: corrections.contains(word) || words[word]?.isCorrection == true)
         }
         for pair in newPairs { pairs[pair] = clock }
+        if textTimes[reading] != nil { textCounts[reading, default: 1] += 1 }
         texts[reading, default: []].removeAll { $0 == text }
         texts[reading, default: []].append(text)
         if texts[reading]!.count > 3 { texts[reading]!.removeFirst() }
@@ -50,12 +53,17 @@ public struct ConversionHistory: Codable, Equatable, Sendable {
 
         Self.dropOldest(of: &words, over: 5_000, time: \.time)
         Self.dropOldest(of: &pairs, over: 10_000, time: \.self)
-        if Self.dropOldest(of: &textTimes, over: 5_000, time: \.self) { texts = texts.filter { textTimes[$0.key] != nil } }
+        if Self.dropOldest(of: &textTimes, over: 5_000, time: \.self) {
+            texts = texts.filter { textTimes[$0.key] != nil }
+            textCounts = textCounts.filter { textTimes[$0.key] != nil }
+        }
     }
 
-    /// The texts chosen for readings that begin with a reading and go on, the latest first
+    /// The texts chosen for readings that begin with a reading and go on, the latest first.
+    /// A sentence typed once is not likely to be typed again from its first few characters, so half of it has to be there
     func texts(beginningWith prefix: String) -> [(reading: String, text: String)] {
-        textTimes.filter { $0.key.utf16.count > prefix.utf16.count && $0.key.hasPrefix(prefix) }.sorted { $0.value > $1.value }
+        textTimes.filter { $0.key.utf16.count > prefix.utf16.count && $0.key.hasPrefix(prefix) }
+            .filter { prefix.utf16.count * 2 >= $0.key.utf16.count || textCounts[$0.key, default: 1] > 1 }.sorted { $0.value > $1.value }
             .compactMap { item in texts[item.key]?.last.map { (item.key, $0) } }
     }
 
@@ -85,6 +93,8 @@ extension ConversionHistory {
         var pairs: [UInt32] = []
         var chosen: [String: [String]] = [:]
         var chosenTimes: [String: UInt32] = [:]
+        /// Not in files saved by earlier versions
+        var chosenCounts: [String: UInt32]?
     }
 
     public init(from decoder: any Decoder) throws {
@@ -111,10 +121,11 @@ extension ConversionHistory {
         }
         texts = saved.chosen.filter { saved.chosenTimes[$0.key] != nil }
         textTimes = saved.chosenTimes.filter { saved.chosen[$0.key] != nil }
+        textCounts = (saved.chosenCounts ?? [:]).filter { saved.chosenTimes[$0.key] != nil }
     }
 
     public func encode(to encoder: any Encoder) throws {
-        var saved = Saved(clock: clock, chosen: texts, chosenTimes: textTimes)
+        var saved = Saved(clock: clock, chosen: texts, chosenTimes: textTimes, chosenCounts: textCounts)
         var indexes: [Word: UInt32] = [:]
         func index(of word: Word) -> UInt32 {
             if let index = indexes[word] { return index }

@@ -138,16 +138,57 @@ extension Lattice {
     /// How much cheaper a word is when the text before the reading has it already: people go on about the same things
     private static let repeatedWordBonus: Int32 = 1_000
 
+    /// How much dearer than a number with its counter the others may be. 二十回 can be 二十階, but 二十五日 is not 二十五に血
+    private static let farFromNumber: Int32 = 3_000
+
     /// The cheapest ways to write the reading (`paths`), put in order with the words that go together and those written before
     func rankedPaths(limit: Int) -> [Path] {
         var paths = paths(limit: max(limit, 20))
+        let line = line
         for index in paths.indices {
-            paths[index].cost -= dictionary.wordPairs.bonus(of: paths[index].text, after: context)
+            paths[index].cost -= dictionary.wordPairs.bonus(of: paths[index].text, after: line)
             for node in paths[index].nodes where isInContext(nodes[node]) { paths[index].cost -= Self.repeatedWordBonus }
         }
         // Those that cost the same keep their order
         let order = paths.indices.sorted { (paths[$0].cost, $0) < (paths[$1].cost, $1) }
-        return order.prefix(limit).map { paths[$0] }
+        return withoutWrongNumbers(order.map { paths[$0] }).prefix(limit).map { $0 }
+    }
+
+    /// Leaves out the paths that cut a number wrong: 2十五日, and 二重5日 when 二十五日 is likelier. All of them if there is nothing else
+    private func withoutWrongNumbers(_ paths: [Path]) -> [Path] {
+        let sound = paths.filter { !Rewrites.hasMixedNumber($0.text) }
+        // Three words or more with a counter are a number, even if something learned or written before makes 2重5日 cheaper
+        guard let best = sound.first(where: hasSpelledNumber) ?? sound.first else { return paths }
+        let numbers = Rewrites.numbersToKeep(in: best.text)
+        guard !numbers.isEmpty else { return sound }
+        return [best] + sound.filter { path in
+            path.text != best.text && path.cost - best.cost < Self.farFromNumber && Rewrites.has(numbers, path.text)
+        }
+    }
+
+    private func hasSpelledNumber(_ path: Path) -> Bool {
+        guard path.nodes.contains(where: { nodes[$0].word == Node.number }) else { return false }
+        var text: [UInt16] = []
+        var isAfterNumber = false
+        for index in path.nodes {
+            let start = text.count
+            appendText(of: nodes[index], to: &text)
+            if isAfterNumber, start < text.count, Rewrites.isCounter(text[start]) { return true }
+            isAfterNumber = nodes[index].word == Node.number
+        }
+        return false
+    }
+
+    /// The text before the reading on the same line, for the words that go together. Some apps have a line break or
+    /// characters that cannot be seen in an empty field
+    private var line: [UInt16] {
+        let start = context.lastIndex { [0x0A, 0x0D, 0x2028, 0x2029].contains($0) }.map { $0 + 1 } ?? 0
+        let line = context[start...]
+        return line.allSatisfy(Self.isBlank) ? [] : Array(line)
+    }
+
+    private static func isBlank(_ unit: UInt16) -> Bool {
+        unit <= 0x20 || unit == 0xA0 || unit == 0x3000 || (0x200B...0x200F).contains(unit) || unit == 0x2060 || unit == 0xFEFF || unit == 0xFFFC
     }
 
     /// Whether the text before the reading has a word. Words in hiragana are everywhere, so they do not count
