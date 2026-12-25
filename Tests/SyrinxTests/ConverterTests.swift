@@ -278,6 +278,75 @@ struct ConverterTests {
         #expect(converter.candidates(for: "ぐぐら").first?.text != "検索ら")
     }
 
+    @Test func offersTheDatesOfWords() {
+        let now = CalendarTime(year: 2026, month: 12, day: 31, hour: 17, minute: 5)
+        func dates(_ reading: String) -> [String] {
+            Converter(dictionary: dictionary).candidates(for: reading, now: now).filter { $0.kind == .date }.map(\.text)
+        }
+        #expect(dates("きょう") == ["12月31日", "12/31", "12月31日(木)", "2026年12月31日", "2026/12/31", "令和8年12月31日"])
+        #expect(dates("あした").contains("2027年1月1日"))
+        #expect(dates("げつようび").first == "1月4日")
+        #expect(dates("もくよう").first == "12月31日")
+        #expect(dates("らいげつ") == ["1月", "2027年1月"])
+        #expect(dates("ことし") == ["2026年", "令和8年"])
+        #expect(dates("いま") == ["17:05", "17時5分", "午後5時5分"])
+        #expect(Converter(dictionary: dictionary).candidates(for: "きょう").allSatisfy { $0.kind != .date })
+    }
+
+    @Test func countsDays() {
+        var day = CalendarTime(year: 2023, month: 12, day: 31)
+        #expect(day.weekday == 6)
+        var seen: [String] = []
+        for _ in 0..<800 {
+            let next = day.adding(days: 1)
+            #expect(next.adding(days: -1) == day)
+            #expect(next.weekday == (day.weekday + 1) % 7)
+            if next.day == 1 { seen.append("\(day.month)/\(day.day)") }
+            day = next
+        }
+        #expect(day == CalendarTime(year: 2026, month: 3, day: 10))
+        #expect(seen.prefix(4) == ["12/31", "1/31", "2/29", "3/31"])
+        #expect(seen.contains("2/28"))
+    }
+
+    @Test func rewritesDigitsAndYears() {
+        #expect(Rewrites.numbers(for: "1225") == ["12/25", "12月25日", "12:25", "12時25分", "1,225"])
+        #expect(Rewrites.numbers(for: "10000") == ["10,000", "1万"])
+        #expect(Rewrites.numbers(for: "123456789") == ["123,456,789", "1億2345万6789"])
+        #expect(Rewrites.numbers(for: "0930") == ["9/30", "9月30日", "9:30", "9時30分"])
+        #expect(Rewrites.numbers(for: "09012345678").isEmpty)
+        #expect(Rewrites.numbers(for: "25").isEmpty)
+        #expect(Rewrites.numbers(for: "2026ねん") == ["令和8年"])
+        #expect(Rewrites.numbers(for: "1989ねん") == ["平成元年", "昭和64年"])
+        #expect(Rewrites.numbers(for: "れいわ8ねん") == ["2026年"])
+        #expect(Rewrites.numbers(for: "へいせいがんねん") == ["1989年"])
+    }
+
+    @Test func readsNumbersInWords() {
+        func number(_ reading: String) -> Int? { Rewrites.spelledNumber(reading)?.value }
+        #expect(number("にじゅうご") == 25)
+        #expect(number("せんきゅうひゃく") == 1900)
+        #expect(number("さんびゃくろくじゅうご") == 365)
+        #expect(number("いちまんごせん") == 15000)
+        #expect(number("じゅうまん") == 100_000)
+        #expect(number("ご") == nil)
+        #expect(number("じゅう") == nil)
+        #expect(number("じゅうひゃく") == nil)
+        #expect(number("にじゅうごにち") == nil)
+        for value in 11..<30_000 where value % 7 == 0 {
+            #expect(Rewrites.withDigits(Rewrites.inKanji(value) + "円".utf16).map { String(decoding: $0, as: UTF16.self) }
+                == (value % 10_000 == 0 || value > 10_000 ? "\(value / 10_000)万\(value % 10_000 == 0 ? "" : String(value % 10_000))円" : "\(value)円"))
+        }
+        #expect(Converter(dictionary: dictionary).candidates(for: "にじゅうご").prefix(2).map(\.text) == ["二十五", "25"])
+    }
+
+    @Test func writesNumbersInTextWithDigits() {
+        func digits(_ text: String) -> String? { Rewrites.withDigits(Array(text.utf16)).map { String(decoding: $0, as: UTF16.self) } }
+        #expect(digits("会議は二十五日の十五時です") == "会議は25日の15時です")
+        #expect(digits("一万五千円") == "1万5000円")
+        for text in ["五十嵐", "八百屋", "数十人", "一人", "十分", "二三日", "第三十回", "今日"] { #expect(digits(text) == nil) }
+    }
+
     @Test func offersSymbols() {
         let converter = Converter(dictionary: dictionary)
         #expect(converter.candidates(for: "、").map(\.text) == ["、", "，"])

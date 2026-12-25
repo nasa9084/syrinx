@@ -1,0 +1,217 @@
+/// Other ways to write numbers and dates, which no dictionary can hold
+enum Rewrites {
+    // MARK: - Dates
+
+    private static let days: [String: Int] = [
+        "きょう": 0, "ほんじつ": 0, "あした": 1, "あす": 1, "みょうにち": 1, "あさって": 2, "みょうごにち": 2, "しあさって": 3,
+        "きのう": -1, "さくじつ": -1, "おととい": -2, "おとつい": -2, "いっさくじつ": -2, "さきおととい": -3,
+    ]
+    private static let weekdays = ["げつよう", "かよう", "すいよう", "もくよう", "きんよう", "どよう", "にちよう"]
+    private static let weekdayNames = ["月", "火", "水", "木", "金", "土", "日"]
+    private static let months = ["こんげつ": 0, "らいげつ": 1, "さらいげつ": 2, "せんげつ": -1, "せんせんげつ": -2]
+    private static let years = ["ことし": 0, "らいねん": 1, "さらいねん": 2, "きょねん": -1, "さくねん": -1, "おととし": -2]
+
+    /// The date or time that a word stands for now: 12月25日 for きょう
+    static func dates(for reading: String, now: CalendarTime) -> [String] {
+        if let days = days[reading] { return dates(of: now.adding(days: days)) }
+        if let weekday = weekdays.firstIndex(where: { reading == $0 || reading == $0 + "び" }) {
+            // The next one, or today
+            return dates(of: now.adding(days: (weekday - now.weekday + 7) % 7))
+        }
+        if let months = months[reading] {
+            let month = now.adding(months: months)
+            return ["\(month.month)月", "\(month.year)年\(month.month)月"]
+        }
+        if let years = years[reading] { return ["\(now.year + years)年"] + Era.years(of: now.year + years) }
+        switch reading {
+        case "いま", "じこく": return times(of: now)
+        case "にちじ": return ["\(now.year)/\(now.month)/\(now.day) \(now.hour):\(twoDigits(now.minute))"]
+        default: return []
+        }
+    }
+
+    private static func dates(of day: CalendarTime) -> [String] {
+        let short = "\(day.month)月\(day.day)日"
+        return [short, "\(day.month)/\(day.day)", "\(short)(\(weekdayNames[day.weekday]))", "\(day.year)年\(short)", "\(day.year)/\(day.month)/\(day.day)"]
+            + Era.years(of: day.year).prefix(1).map { $0 + short }
+    }
+
+    private static func times(of time: CalendarTime) -> [String] {
+        let hour = time.hour % 12
+        return [
+            "\(time.hour):\(twoDigits(time.minute))", "\(time.hour)時\(time.minute)分", "\(time.hour < 12 ? "午前" : "午後")\(hour)時\(time.minute)分",
+        ]
+    }
+
+    private static func twoDigits(_ number: Int) -> String { number < 10 ? "0\(number)" : String(number) }
+
+    // MARK: - Numbers
+
+    /// Other ways to write a reading that is a number in digits, or a year: 1,225 and 12/25 for 1225, 令和8年 for 2026ねん
+    static func numbers(for reading: String) -> [String] {
+        if reading.hasSuffix("ねん") { return years(for: String(reading.dropLast(2))) }
+        let digits = Array(reading.utf8)
+        guard digits.count >= 3, digits.count <= 16, digits.allSatisfy({ (0x30...0x39).contains($0) }), let number = Int(reading) else { return [] }
+        var texts: [String] = []
+        if digits.count <= 4 {
+            let first = number / 100
+            let second = number % 100
+            if (1...12).contains(first), second >= 1, second <= CalendarTime.daysInMonth(first) { texts += ["\(first)/\(second)", "\(first)月\(second)日"] }
+            if first < 24, second < 60 { texts += ["\(first):\(twoDigits(second))", "\(first)時\(second == 0 ? "" : "\(second)分")"] }
+        }
+        // Not an amount, but a code or a telephone number
+        guard digits[0] != 0x30 else { return texts }
+        if digits.count >= 4 { texts.append(separated(digits)) }
+        if number >= 10_000 { texts.append(withLargeUnits(number)) }
+        return texts
+    }
+
+    private static func years(for reading: String) -> [String] {
+        if reading.utf8.count == 4, let year = Int(reading) { return Era.years(of: year) }
+        for era in Era.allCases where reading.hasPrefix(era.reading) {
+            let count = reading.dropFirst(era.reading.count)
+            guard let count = count == "がん" ? 1 : Int(count), count >= 1, era.firstYear + count - 1 <= era.lastYear else { return [] }
+            return ["\(era.firstYear + count - 1)年"]
+        }
+        return []
+    }
+
+    private static func separated(_ digits: [UInt8]) -> String {
+        var text: [UInt8] = []
+        for (index, digit) in digits.enumerated() {
+            if index > 0, (digits.count - index) % 3 == 0 { text.append(0x2C) }
+            text.append(digit)
+        }
+        return String(decoding: text, as: UTF8.self)
+    }
+
+    /// 1万5000 for 15000
+    private static func withLargeUnits(_ number: Int) -> String {
+        var rest = number
+        var parts: [String] = []
+        for unit in ["", "万", "億", "兆"] {
+            if rest % 10_000 > 0 { parts.append("\(rest % 10_000)\(unit)") }
+            rest /= 10_000
+        }
+        return parts.reversed().joined()
+    }
+
+    // MARK: - Numbers in words
+
+    private static let digitReadings: [(reading: String, value: Int)] = [
+        ("いち", 1), ("いっ", 1), ("に", 2), ("さん", 3), ("よん", 4), ("し", 4), ("ご", 5), ("ろく", 6), ("ろっ", 6), ("なな", 7), ("しち", 7),
+        ("はち", 8), ("はっ", 8), ("きゅう", 9), ("く", 9),
+    ]
+    private static let unitReadings: [(reading: String, value: Int)] = [
+        ("せん", 1000), ("ぜん", 1000), ("ひゃく", 100), ("びゃく", 100), ("ぴゃく", 100), ("じゅう", 10),
+    ]
+
+    /// The number a whole reading spells out with units: 25 for にじゅうご.
+    /// It is certain when it has three words or more. にじゅう (二重), せんに (先に) and さんじゅうし (三銃士) are other words too
+    static func spelledNumber(_ reading: String) -> (value: Int, isCertain: Bool)? {
+        var rest = reading[...]
+        var wordCount = 0
+        func take(_ words: [(reading: String, value: Int)]) -> Int? {
+            guard let word = words.first(where: { rest.hasPrefix($0.reading) }) else { return nil }
+            rest = rest.dropFirst(word.reading.count)
+            wordCount += 1
+            return word.value
+        }
+        /// Up to 9999. The units come from the largest to the smallest, each once
+        func part() -> Int {
+            var value = 0
+            var least = 10_000
+            while true {
+                let before = (rest, wordCount)
+                let digit = take(digitReadings)
+                if let unit = take(unitReadings), unit < least {
+                    value += (digit ?? 1) * unit
+                    least = unit
+                } else {
+                    (rest, wordCount) = before
+                    return value + (least > 1 ? take(digitReadings) ?? 0 : 0)
+                }
+            }
+        }
+        var value = part()
+        if value > 0, rest.hasPrefix("まん") {
+            rest = rest.dropFirst(2)
+            wordCount += 1
+            value = value * 10_000 + part()
+        }
+        return rest.isEmpty && wordCount >= 2 ? (value, wordCount >= 3 && !reading.hasSuffix("し")) : nil
+    }
+
+    private static let kanjiDigits = Array("〇一二三四五六七八九".utf16)
+    private static let kanjiUnits: [UInt16: Int] = Dictionary(uniqueKeysWithValues: zip("十百千".utf16, [10, 100, 1000]))
+    private static let largeUnits = Array("万億兆".utf16)
+    /// What a number can count. Not the 嵐 of 五十嵐 or the 屋 of 八百屋
+    private static let counters = Set("年月日時分秒人円回個歳才度番本枚冊台階件名点号週泊杯匹頭歩羽曲行位通社校".utf16)
+
+    static func inKanji(_ number: Int) -> [UInt16] {
+        guard number < 10_000 else { return inKanji(number / 10_000) + Array("万".utf16) + (number % 10_000 > 0 ? inKanji(number % 10_000) : []) }
+        var text: [UInt16] = []
+        for (unit, value) in zip("千百十".utf16, [1000, 100, 10]) where number / value % 10 > 0 {
+            if number / value % 10 > 1 { text.append(kanjiDigits[number / value % 10]) }
+            text.append(unit)
+        }
+        return number % 10 > 0 ? text + [kanjiDigits[number % 10]] : text
+    }
+
+    /// The text with its numbers in digits: 25日 for 二十五日. nil when it has none. 一人 or 十分 are words as often as numbers, so they do not count
+    static func withDigits(_ text: [UInt16]) -> [UInt16]? {
+        var result: [UInt16] = []
+        var index = 0
+        var isChanged = false
+        while index < text.count {
+            let start = index
+            while index < text.count, kanjiDigits.contains(text[index]) || kanjiUnits[text[index]] != nil { index += 1 }
+            guard index > start else {
+                result.append(text[index])
+                index += 1
+                continue
+            }
+            let number = text[start..<index]
+            let before = start > 0 ? text[start - 1] : nil
+            let after = index < text.count ? text[index] : nil
+            if let value = value(of: number), canStandBefore(number, before), canFollow(after),
+                number.count > 1 || after.map(largeUnits.contains) ?? false || before.map(largeUnits.contains) ?? false {
+                result += Array(String(value).utf16)
+                isChanged = true
+            } else {
+                result += number
+            }
+        }
+        return isChanged ? result : nil
+    }
+
+    private static func canStandBefore(_ number: ArraySlice<UInt16>, _ before: UInt16?) -> Bool {
+        // 数十人, 何百, and 2千
+        guard let before else { return true }
+        return !Array("数何幾第".utf16).contains(before) && !(0x30...0x39).contains(before)
+    }
+
+    private static func canFollow(_ after: UInt16?) -> Bool {
+        guard let after else { return true }
+        return counters.contains(after) || largeUnits.contains(after) || !(0x4E00...0x9FFF).contains(after)
+    }
+
+    /// 25 for 二十五. nil for 二三 and the like
+    private static func value(of number: ArraySlice<UInt16>) -> Int? {
+        var value = 0
+        var digit: Int?
+        var least = 10_000
+        for character in number {
+            if let unit = kanjiUnits[character] {
+                guard unit < least, digit != 0 else { return nil }
+                value += (digit ?? 1) * unit
+                digit = nil
+                least = unit
+            } else {
+                guard digit == nil, let index = kanjiDigits.firstIndex(of: character) else { return nil }
+                digit = index
+            }
+        }
+        return value + (digit ?? 0)
+    }
+}

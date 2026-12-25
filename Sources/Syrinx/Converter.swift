@@ -11,6 +11,10 @@ public struct Candidate: Hashable, Sendable {
         case correction
         /// A symbol the reading is the name of, or that is like the one in it
         case symbol
+        /// A number written another way: 25日 for 二十五日, 1,225 for 1225
+        case number
+        /// The date or time that the word stands for now: 12月25日 for 今日. Not to be learned, since it goes out of date
+        case date
     }
 
     public var text: String
@@ -155,8 +159,11 @@ public final class Converter {
     /// Symbols for the whole reading come after a few conversions, or right after the reading when it is a symbol too
     /// What was chosen for the same reading before comes first of all but the shortcuts. `context` is the text before the reading.
     /// With `predicts`, also offers words that go on past the reading.
-    /// With `corrects`, also offers the best way to write it with marks added that were left out, if that is likelier
-    public func candidates(for reading: String, after context: String = "", limit: Int = 10, predicts: Bool = false, corrects: Bool = false) -> [Candidate] {
+    /// With `corrects`, also offers the best way to write it with marks added that were left out, if that is likelier.
+    /// With `now`, also offers the dates of words like きょう
+    public func candidates(
+        for reading: String, after context: String = "", limit: Int = 10, predicts: Bool = false, corrects: Bool = false, now: CalendarTime? = nil
+    ) -> [Candidate] {
         let units = Array(reading.utf16)
         guard !units.isEmpty else { return [] }
         setReading(units, after: context)
@@ -198,11 +205,27 @@ public final class Converter {
         let predictions = predicts ? predictions(for: units, best: paths.first) : (user: [], dictionary: [])
         let correction = corrects ? self.correction(of: units) : nil
         if let correction, correction.isLikely { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
-        for path in paths.prefix(1) { add(path.text, length: units.count) }
+        let spelled = Rewrites.spelledNumber(reading)
+        func addSpelled() {
+            guard let spelled else { return }
+            add(Rewrites.inKanji(spelled.value), length: units.count, kind: .number)
+            add(Array(String(spelled.value).utf16), length: units.count, kind: .number)
+        }
+        if let spelled, spelled.isCertain { addSpelled() }
+        for path in paths.prefix(1) {
+            add(path.text, length: units.count)
+            if let text = Rewrites.withDigits(path.text) { add(text, length: units.count, kind: .number) }
+        }
+        for text in Rewrites.numbers(for: reading) { add(Array(text.utf16), length: units.count, kind: .number) }
         if let correction { add(correction.text, length: units.count, kind: .correction, reading: correction.reading) }
         // Ahead of the other conversions when it is likelier than they are, as when the typed part is no word by itself
         let likely = predictions.dictionary.filter { paths.count < 2 || $0.cost < paths[1].cost }
         for word in predictions.user + likely { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }
+        for path in paths.prefix(min(conversionsBeforeSymbols, 3)) { add(path.text, length: units.count) }
+        addSpelled()
+        if let now {
+            for text in Rewrites.dates(for: reading, now: now) { add(Array(text.utf16), length: units.count, kind: .date) }
+        }
         for path in paths.prefix(conversionsBeforeSymbols) { add(path.text, length: units.count) }
         for symbol in symbols.texts.prefix(earlySymbols) { add(symbol, length: units.count, kind: .symbol) }
         for word in predictions.dictionary { add(word.text, length: units.count, kind: .prediction, reading: word.reading) }

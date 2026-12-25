@@ -9,9 +9,10 @@ import Syrinx
 // With --learn, each line is a reading, a tab and the text to choose (then a tab and the text before). Learns it after writing the candidates.
 // With --predict, also offers words that go on past the reading.
 // With --correct, does that too and also corrects marks that were left out. --time can have it as well.
+// With --today, also offers the dates of words like きょう.
 // With --time, types each reading one character at a time instead and reports how long each character took.
 guard CommandLine.arguments.count >= 2 else {
-    FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix | --learn | --predict | --correct] [--user <file>]\n".utf8))
+    FileHandle.standardError.write(Data("usage: syrinx-convert <dictionary> [--time | --phrases | --prefix | --learn | --predict | --correct | --today] [--user <file>]\n".utf8))
     exit(64)
 }
 let dictionary = try ConversionDictionary(contentsOf: URL(filePath: CommandLine.arguments[1]))
@@ -30,6 +31,8 @@ if let index = options.firstIndex(of: "--user"), index + 1 < options.count {
     options.removeSubrange(index...(index + 1))
 }
 let mode = options.first
+let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .hour, .minute], from: Date())
+let now = CalendarTime(year: parts.year!, month: parts.month!, day: parts.day!, hour: parts.hour!, minute: parts.minute!)
 
 if mode == "--time" {
     var times: [Double] = []
@@ -64,7 +67,7 @@ if mode == "--time" {
             if fields.count > 1, !fields[1].isEmpty { converter.learn(fields[1], for: fields[0], after: context) }
         } else {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            let whole = converter.candidates(for: fields.first ?? "", after: fields.count > 1 ? fields[1] : "", predicts: mode == "--predict" || mode == "--correct", corrects: mode == "--correct")
+            let whole = converter.candidates(for: fields.first ?? "", after: fields.count > 1 ? fields[1] : "", predicts: mode == "--predict" || mode == "--correct", corrects: mode == "--correct", now: mode == "--today" ? now : nil)
                 .filter { $0.readingLength == fields[0].utf16.count }
             print(whole.map(\.text).joined(separator: "\t"))
         }
