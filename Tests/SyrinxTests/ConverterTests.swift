@@ -23,6 +23,7 @@ private func makeDictionary(pairs: [(key: UInt32, weight: Int8)] = []) throws ->
     add("がっこう", "学校", 1, 100)
     add("わたる", "渡る", 3, 100)
     add("わたる", "ワタル", 1, 150)
+    add("にち", "日", 1, 100)
     builder.fallbackPOS = (1, 1, 1)
     builder.userForms = [
         UserForm(kind: .noun, ending: 0, pos: 1, suffix: []),
@@ -198,6 +199,22 @@ struct ConverterTests {
         #expect(predictions("わ").isEmpty)
     }
 
+    @Test func predictsASentenceOnlyFromHalfOfIt() throws {
+        let converter = Converter(dictionary: dictionary)
+        func predicts(_ reading: String, _ converter: Converter) -> Bool {
+            converter.candidates(for: reading, predicts: true).contains { $0.text == "橋をわたる橋" }
+        }
+        converter.learn("橋をわたる橋", for: "はしをわたるはし")
+        #expect(!predicts("はしを", converter))
+        #expect(predicts("はしをわ", converter))
+        // Typed again, so it may be typed once more
+        converter.learn("橋をわたる橋", for: "はしをわたるはし")
+        #expect(predicts("はしを", converter))
+        let restored = Converter(dictionary: dictionary)
+        restored.history = try JSONDecoder().decode(ConversionHistory.self, from: JSONEncoder().encode(converter.history))
+        #expect(predicts("はしを", restored))
+    }
+
     @Test func predictsWhatWasChosenBefore() {
         let converter = Converter(dictionary: dictionary)
         converter.learn("箸を渡る", for: "はしをわたる")
@@ -323,7 +340,7 @@ struct ConverterTests {
     }
 
     @Test func readsNumbersInWords() {
-        func number(_ reading: String) -> Int? { Rewrites.spelledNumber(reading)?.value }
+        func number(_ reading: String) -> Int? { Rewrites.spelledNumber(Array(reading.utf16)[...])?.value }
         #expect(number("にじゅうご") == 25)
         #expect(number("せんきゅうひゃく") == 1900)
         #expect(number("さんびゃくろくじゅうご") == 365)
@@ -338,6 +355,30 @@ struct ConverterTests {
                 == (value % 10_000 == 0 || value > 10_000 ? "\(value / 10_000)万\(value % 10_000 == 0 ? "" : String(value % 10_000))円" : "\(value)円"))
         }
         #expect(Converter(dictionary: dictionary).candidates(for: "にじゅうご").prefix(2).map(\.text) == ["二十五", "25"])
+    }
+
+    @Test func leavesOutNumbersCutWrong() {
+        func isMixed(_ text: String) -> Bool { Rewrites.hasMixedNumber(Array(text.utf16)) }
+        for text in ["2十五日", "二十5日", "1二月", "2重五日", "二重5日"] { #expect(isMixed(text)) }
+        for text in ["2千円", "5万", "二重三重", "二重", "二十五日", "12月二十五日"] { #expect(!isMixed(text)) }
+        func numbers(_ text: String) -> [[String]] {
+            Rewrites.numbersToKeep(in: Array(text.utf16)).map { $0.map { String(decoding: $0, as: UTF16.self) } }
+        }
+        #expect(numbers("十二月二十五日") == [["十二", "12"], ["二十五", "25"]])
+        #expect(numbers("二千円") == [["二千", "2000", "2千"]])
+        for text in ["五十嵐", "十五", "一人"] { #expect(numbers(text).isEmpty) }
+        // Digits go on as digits
+        let converter = Converter(dictionary: dictionary)
+        #expect(converter.candidates(for: "にじゅうご", after: "12月").first?.text == "25")
+        #expect(converter.candidates(for: "はしをにじゅうご").first?.text == "橋を二十五")
+        func canPredict(_ word: String) -> Bool { Rewrites.canPredict(Array(word.utf16), afterNumberIn: Array("二十五".utf16)) }
+        #expect(["日", "日間", "日目"].allSatisfy(canPredict))
+        #expect(!["日常", "日程度", "似"].contains(where: canPredict))
+        // Learned by mistake
+        converter.learn("二重5日", for: "にじゅうごにち")
+        converter.learn("端", for: "はし")
+        #expect(converter.candidates(for: "にじゅうごにち").allSatisfy { $0.text != "二重5日" })
+        #expect(converter.candidates(for: "はし").first?.text == "端")
     }
 
     @Test func writesNumbersInTextWithDigits() {
