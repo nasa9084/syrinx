@@ -6,6 +6,7 @@ Swiftだけで書いた、かな漢字変換エンジン。iOSのキーボード
 - 書き出しを指定して変換し直せる（言語モデルと組み合わせるため）
 - 打ちかけの読みから、続きの語を予測する
 - 濁点・半濁点・小さい「っ」などの付け忘れを補う（「かつこう」から「学校」や「格好」）
+- 数字と日付をほかの書き方でも出す（「二十五日」と「25日」、「1225」から「12/25」、「きょう」から今日の日付）
 - 前後の語との組み合わせを見て、同じ読みの語を選ぶ（「雪が降る」と「手を振る」）
 - 選んだ単語と、直前の単語との組を学習する
 - 辞書は1つのファイルにまとめ、メモリに割り当てて読む
@@ -29,6 +30,7 @@ converter.candidates(for: "はしをわたる")
 converter.candidates(for: "しか", after: "それ")  // 前にある文を渡すと、続きに合う候補を先に出す
 converter.candidates(for: "ありが", predicts: true)  // 予測変換。まだ打っていない読みまで含む語（ありがとう）も出す
 converter.candidates(for: "ありかとう", corrects: true)  // 濁点などの付け忘れを補ったほうが自然なら、それも出す
+converter.candidates(for: "きょう", now: CalendarTime(year: 2026, month: 12, day: 25))  // 今の日時を渡すと、「12月25日」なども出す。kindが.dateの候補は学習に渡さない
 converter.bestText(for: "はしをわたる", beginningWith: "端")
 converter.phrases(for: "はしをわたる")  // 最初の候補を文節に分ける（橋を／渡る）。パソコンのように文節ごとに変換するときに使う
 converter.userWords = [
