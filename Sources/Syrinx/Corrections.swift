@@ -1,0 +1,21 @@
+/// Marks that are easily left out while typing: dakuten, handakuten, and the size of small kana
+enum Corrections {
+    /// How many characters of one word may differ from the ones typed
+    static let limit: Int32 = 2
+    /// The cost of each. The lower, the more is corrected, and the more often what was typed on purpose is too
+    static let cost: Int32 = 1_500
+    /// How much cheaper than the reading as it was typed a correction must be to come ahead of it
+    static let leadingGain: Int32 = 1_500
+
+    /// What a character may stand for with its mark left out: か for が, は for ば and ぱ, つ for づ and っ
+    static func marked(_ unit: UInt16) -> [UInt16] { table[unit] ?? [] }
+
+    private static let table: [UInt16: [UInt16]] = {
+        var table: [UInt16: [UInt16]] = [:]
+        // The small one comes right before, the one with dakuten right after, and the one with handakuten after that
+        for unit in "かきくけこさしすせそたちつてとはひふへほ".utf16 { table[unit] = [unit + 1] }
+        for unit in "はひふへほ".utf16 { table[unit]?.append(unit + 2) }
+        for unit in "つやゆよあいうえお".utf16 { table[unit, default: []].append(unit - 1) }
+        return table
+    }()
+}

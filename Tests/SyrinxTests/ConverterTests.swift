@@ -20,6 +20,7 @@ private func makeDictionary(pairs: [(key: UInt32, weight: Int8)] = []) throws ->
     add("は", "歯", 1, 500)
     add("は", "は", 2, 0)
     add("を", "を", 2, 0)
+    add("がっこう", "学校", 1, 100)
     add("わたる", "渡る", 3, 100)
     add("わたる", "ワタル", 1, 150)
     builder.fallbackPOS = (1, 1, 1)
@@ -206,6 +207,30 @@ struct ConverterTests {
         for reading in ["は", "はし", "はしを", "はしをわ", "はしを", "はしをわたる", "はしわたる", "わたる", "", "はし"] {
             #expect(converter.candidates(for: reading) == Converter(dictionary: dictionary).candidates(for: reading))
         }
+    }
+
+    @Test func putsBackMarksThatWereLeftOut() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(!converter.candidates(for: "かつこう").contains { $0.text == "学校" })
+        #expect(
+            converter.candidates(for: "かつこう", corrects: true).first
+                == Candidate(text: "学校", reading: "がっこう", readingLength: 4, kind: .correction))
+        #expect(converter.candidates(for: "かっこうをわたる", corrects: true).first?.text == "学校を渡る")
+        // ご is never taken for こ
+        #expect(!converter.candidates(for: "がつごう", corrects: true).contains { $0.text == "学校" })
+        // As typed, when that is as likely
+        #expect(converter.candidates(for: "はしをわたる", corrects: true) == converter.candidates(for: "はしをわたる"))
+        // Typing on and going back gives the same as starting over
+        for reading in ["か", "かつ", "かつこう", "かつこ", "かつこう"] {
+            #expect(
+                converter.candidates(for: reading, corrects: true)
+                    == Converter(dictionary: dictionary).candidates(for: reading, corrects: true))
+        }
+        converter.learn("学校", for: "がっこう")
+        #expect(converter.candidates(for: "かつこう", corrects: true).first?.text == "学校")
+        converter.userWords = [UserWord(reading: "がっこう", text: "学校", kind: .suppressed)]
+        converter.history = ConversionHistory()
+        #expect(!converter.candidates(for: "かつこう", corrects: true).contains { $0.text == "学校" })
     }
 
     @Test func passesOtherCharactersThrough() {
