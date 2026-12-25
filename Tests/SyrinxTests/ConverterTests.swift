@@ -414,10 +414,32 @@ struct ConverterTests {
         #expect(converter.candidates(for: "くじ").contains { $0.text == "9時" && $0.kind == .number })
     }
 
+    @Test func predictsAmountsInDigitsAndKanji() {
+        func amounts(_ reading: String) -> [String] {
+            Rewrites.amounts(beginningWith: Array(reading.utf16)).map { String(decoding: $0.text, as: UTF16.self) }
+        }
+        #expect(amounts("にじゅうごに") == ["二十五日", "二十五人"])
+        #expect(amounts("さんじゅっぷ") == ["三十分"])
+        for reading in ["にじゅうごにち", "にじゅうご", "はしに"] { #expect(amounts(reading).isEmpty) }
+        func forms(_ text: String) -> [String] { Rewrites.bothForms(of: Array(text.utf16)).map { String(decoding: $0, as: UTF16.self) } }
+        #expect(forms("25日") == ["25日", "二十五日"])
+        #expect(forms("二十五時間") == ["二十五時間", "25時間"])
+        for text in ["25日に橋を渡る", "2026年", "05分", "一人", "橋"] { #expect(forms(text) == [text]) }
+
+        let converter = Converter(dictionary: dictionary)
+        func predictions() -> [String] {
+            converter.candidates(for: "にじゅうごに", predicts: true, corrects: true).filter { $0.kind == .prediction }.map(\.text)
+        }
+        #expect(predictions().prefix(4) == ["25日", "二十五日", "25人", "二十五人"])
+        // What was chosen comes first, and brings the other form with it
+        converter.learn("二十五日", for: "にじゅうごにち")
+        #expect(predictions().prefix(2) == ["二十五日", "25日"])
+    }
+
     @Test func leavesOutNumbersCutWrong() {
         func isMixed(_ text: String) -> Bool { Rewrites.hasMixedNumber(Array(text.utf16)) }
-        for text in ["2十五日", "二十5日", "1二月", "2重五日", "二重5日", "二十五日2"] { #expect(isMixed(text)) }
-        for text in ["2千円", "5万", "二重三重", "二重", "二十五日", "12月二十五日", "12月2"] { #expect(!isMixed(text)) }
+        for text in ["2十五日", "二十5日", "1二月", "2重五日", "二重5日", "二十五日2", "十二十分"] { #expect(isMixed(text)) }
+        for text in ["2千円", "5万", "二重三重", "二重", "二十五日", "12月二十五日", "12月2", "二三十人", "五十歩百歩"] { #expect(!isMixed(text)) }
         func numbers(_ text: String) -> [[String]] {
             Rewrites.numbersToKeep(in: Array(text.utf16)).map { $0.map { String(decoding: $0, as: UTF16.self) } }
         }

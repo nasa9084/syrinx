@@ -149,6 +149,59 @@ enum Rewrites {
         return rest.isEmpty && wordCount >= 2 ? (value, wordCount >= 3 && reading.last != 0x3057) : nil
     }
 
+    /// What is counted most, by the reading. The commoner first
+    private static let counterReadings: [(reading: [UInt16], text: [UInt16])] = [
+        ("にち", "日"), ("にん", "人"), ("ねん", "年"), ("えん", "円"), ("ふん", "分"), ("ぷん", "分"), ("じかん", "時間"), ("びょう", "秒"),
+        ("かい", "回"), ("かげつ", "か月"), ("さい", "歳"), ("めい", "名"), ("まい", "枚"), ("ばん", "番"), ("けん", "件"), ("だい", "台"),
+        ("しゅうかん", "週間"), ("てん", "点"), ("ぱーせんと", "パーセント"),
+    ].map { (Array($0.0.utf16), Array($0.1.utf16)) }
+
+    /// The amounts that a reading ending within the counter can become: 二十五日 and 二十五人 for にじゅうごに. The likeliest first
+    static func amounts(beginningWith reading: [UInt16]) -> [(text: [UInt16], reading: [UInt16])] {
+        for end in reading.indices.dropFirst().reversed() {
+            let typed = reading[end...]
+            // さんじゅっ. With a counter after it, it is nothing else
+            let isShortened = reading[..<end].suffix(3) == Array("じゅっ".utf16)[...]
+            let numberReading = isShortened ? reading[..<(end - 1)] + Array("う".utf16) : reading[..<end]
+            guard let number = spelledNumber(numberReading), number.isCertain || isShortened else { continue }
+            return counterReadings.filter { $0.reading.count > typed.count && $0.reading.starts(with: typed) }.prefix(2)
+                .map { (inKanji(number.value) + $0.text, reading[..<end] + $0.reading) }
+        }
+        return []
+    }
+
+    /// An amount as it is, and in the other form: 25日 and 二十五日. Longer texts only as they are, so that they do not take up twice the room
+    static func bothForms(of text: [UInt16]) -> [[UInt16]] {
+        let unit = text.drop(while: isNumber)
+        guard unit.count < text.count, unit.count <= 2 || unit.allSatisfy({ (0x30A1...0x30FC).contains($0) }) else { return [text] }
+        return [text] + [withDigits(text) ?? withKanji(text)].compactMap { $0 }
+    }
+
+    /// The text with the amounts in it in kanji: 二十五日 for 25日. nil when it has none
+    static func withKanji(_ text: [UInt16]) -> [UInt16]? {
+        var result: [UInt16] = []
+        var isChanged = false
+        var index = 0
+        while index < text.count {
+            let digits = text[index...].prefix(while: isDigit)
+            guard !digits.isEmpty else {
+                result.append(text[index])
+                index += 1
+                continue
+            }
+            // Not years, 1.5時間 or 1,000円
+            if (2...3).contains(digits.count), digits.first != 0x30, digits.endIndex < text.count, isCounter(text[digits.endIndex]),
+                index == 0 || !Array(".,/:-、".utf16).contains(text[index - 1]), let number = Int(String(decoding: digits, as: UTF16.self)) {
+                result += inKanji(number)
+                isChanged = true
+            } else {
+                result += digits
+            }
+            index = digits.endIndex
+        }
+        return isChanged ? result : nil
+    }
+
     private static let kanjiDigits = Array("〇一二三四五六七八九".utf16)
     private static let kanjiUnits: [UInt16: Int] = Dictionary(uniqueKeysWithValues: zip("十百千".utf16, [10, 100, 1000]))
     private static let largeUnits = Array("万億兆".utf16)
@@ -244,6 +297,8 @@ enum Rewrites {
         return text.indices.dropFirst().contains { index in
             let (first, second) = (text[index - 1], text[index])
             if isDigit(first) && second != 0x5343 && isKanjiNumber(second) || isKanjiNumber(first) && isDigit(second) { return true }
+            // 十二十
+            if index >= 2, let larger = kanjiUnits[text[index - 2]], kanjiDigits.contains(first), let unit = kanjiUnits[second], unit >= larger { return true }
             return first == layer && index >= 2 && isNumber(text[index - 2]) && isNumber(second)
                 && !(index + 1 < text.count && text[index + 1] == layer)
         }
