@@ -45,6 +45,8 @@ public final class Converter {
     private var correcting: Lattice?
     /// The last word learned, which the next one is learned together with
     private var lastWord: ConversionHistory.Word?
+    /// How things were before the last text was learned
+    private var beforeLast: (history: ConversionHistory.Before, lastWord: ConversionHistory.Word?)?
 
     public init(dictionary: ConversionDictionary) {
         self.dictionary = dictionary
@@ -62,6 +64,7 @@ public final class Converter {
         set {
             learned = newValue
             lastWord = nil
+            beforeLast = nil
             update()
         }
     }
@@ -144,6 +147,7 @@ public final class Converter {
         // Nearly anything follows a particle, so a pair with one says little
         pairs.removeAll { Self.isHiragana($0.previous.text) || Self.isHiragana($0.word.text) }
         let isNew = words.contains { $0.isNew && learned.words[$0] == nil }
+        beforeLast = (learned.before(words: phraseWords, pairs: pairs, for: reading), lastWord)
         learned.add(words: phraseWords, corrections: corrections, pairs: pairs, text: text, for: reading)
         if isNew {
             update()
@@ -153,6 +157,32 @@ public final class Converter {
             correcting = nil
         }
         lastWord = words.last
+    }
+
+    /// Forget the last text learned, because the user took it back. Does nothing when called again
+    public func unlearn() {
+        guard let before = beforeLast else { return }
+        beforeLast = nil
+        learned.restore(before.history)
+        lastWord = before.lastWord
+        update()
+    }
+
+    /// Tell that the user left a reading as it was typed. If it would come first but for something learned, learn it, so that a
+    /// word chosen once (・ for 、) does not stay ahead of it for good. Returns whether it did.
+    ///
+    /// Otherwise it is not learned: people also leave in hiragana what they would rather have in kanji
+    @discardableResult
+    public func learnAsTyped(_ reading: String, after context: String = "") -> Bool {
+        func isFirst(in converter: Converter) -> Bool {
+            converter.candidates(for: reading, after: context, corrects: true).first?.text == reading
+        }
+        guard !learned.isEmpty, !reading.isEmpty, !isFirst(in: self) else { return false }
+        let unlearned = Converter(dictionary: dictionary)
+        unlearned.userWords = userWords
+        guard isFirst(in: unlearned) else { return false }
+        learn(reading, for: reading, after: context)
+        return true
     }
 
     /// Candidates for the whole reading (the user's shortcuts, then the best first), then for its first phrase, then the reading itself.

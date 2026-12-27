@@ -59,6 +59,35 @@ public struct ConversionHistory: Codable, Equatable, Sendable {
         }
     }
 
+    /// How things were before a use was added, to take it back
+    struct Before: Sendable {
+        fileprivate var words: [Word: Use?] = [:]
+        fileprivate var pairs: [Pair: UInt32?] = [:]
+        fileprivate var reading: String
+        fileprivate var texts: [String]?
+        fileprivate var textTime: UInt32?
+        fileprivate var textCount: UInt32?
+        fileprivate var clock: UInt32
+    }
+
+    func before(words: [Word], pairs: [Pair], for reading: String) -> Before {
+        var before = Before(
+            reading: reading, texts: texts[reading], textTime: textTimes[reading], textCount: textCounts[reading], clock: clock)
+        for word in words { before.words[word] = .some(self.words[word]) }
+        for pair in pairs { before.pairs[pair] = .some(self.pairs[pair]) }
+        return before
+    }
+
+    /// Only for the last use added
+    mutating func restore(_ before: Before) {
+        for (word, use) in before.words { words[word] = use }
+        for (pair, time) in before.pairs { pairs[pair] = time }
+        texts[before.reading] = before.texts
+        textTimes[before.reading] = before.textTime
+        textCounts[before.reading] = before.textCount
+        clock = before.clock
+    }
+
     /// The texts chosen for readings that begin with a reading and go on, the latest first.
     /// A sentence typed once is not likely to be typed again from its first few characters, so half of it has to be there
     func texts(beginningWith prefix: String) -> [(reading: String, text: String)] {
