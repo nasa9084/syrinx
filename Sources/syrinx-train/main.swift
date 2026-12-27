@@ -2,7 +2,7 @@ import Foundation
 import Syrinx
 import SyrinxDictionaryCompiler
 
-// Learns which words go together from sentences: syrinx-train <dictionary> <output> <file>... [--homophones <file>...]
+// Learns which words go together from sentences: syrinx-train <dictionary> <output> [--from <weights>] <file>... [--homophones <file>...]
 // Each line of the files is the text before, a reading and how it is written, separated by tabs.
 //
 // For each line, the converter's best candidates are what could be written, and the line says which is right. The weights of the
@@ -11,6 +11,9 @@ import SyrinxDictionaryCompiler
 //
 // The files after --homophones only teach which word is meant, not how people like to write it or how common it is: there are
 // many more sentences of films and of Wikipedia than of what people type.
+//
+// --from <weights> starts with the weights of an earlier run, and only changes them where the files ask for it: for a few examples
+// more. Training on everything again also changes, by chance, how many other words are written.
 let candidateLimit = 20
 /// A difference of this much in cost makes a candidate e times likelier
 let costScale: Float = 500
@@ -21,7 +24,7 @@ let rounds = 4
 let minimumCount = 5
 
 guard CommandLine.arguments.count >= 4 else {
-    FileHandle.standardError.write(Data("usage: syrinx-train <dictionary> <output> <file>... [--homophones <file>...]\n".utf8))
+    FileHandle.standardError.write(Data("usage: syrinx-train <dictionary> <output> [--from <weights>] <file>... [--homophones <file>...]\n".utf8))
     exit(64)
 }
 let dictionary = try ConversionDictionary(contentsOf: URL(filePath: CommandLine.arguments[1]))
@@ -84,9 +87,16 @@ final class Box<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
+var paths = Array(CommandLine.arguments[3...])
+var earlier: [UInt32: Int8] = [:]
+if let index = paths.firstIndex(of: "--from"), index + 1 < paths.count {
+    let pairs = try WordPairFile.read(Data(contentsOf: URL(filePath: paths[index + 1])))
+    earlier = Dictionary(uniqueKeysWithValues: pairs.map { ($0.key, $0.weight) })
+    paths.removeSubrange(index...(index + 1))
+}
 var inputs: [Substring] = []
 var plainCount: Int?
-for path in CommandLine.arguments[3...] {
+for path in paths {
     if path == "--homophones" {
         plainCount = inputs.count
         continue
@@ -117,7 +127,7 @@ for part in parts.value {
         }
     }
 }
-let keys = counts.filter { $0.value >= minimumCount }.keys.sorted()
+let keys = Set(counts.filter { $0.value >= minimumCount }.keys).union(earlier.keys).sorted()
 let numbers = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($0.element, UInt32($0.offset)) })
 for thread in 0..<threads {
     var part = parts.value[thread]
@@ -129,8 +139,13 @@ log("\(keys.count) features")
 
 // The threads change the same weights without waiting for each other. They seldom touch the same one
 nonisolated(unsafe) let weights = UnsafeMutablePointer<Float>.allocate(capacity: keys.count)
+/// Regularization pulls the weights towards these
+nonisolated(unsafe) let origins = UnsafeMutablePointer<Float>.allocate(capacity: keys.count)
 nonisolated(unsafe) let squares = UnsafeMutablePointer<Float>.allocate(capacity: keys.count)
-weights.initialize(repeating: 0, count: keys.count)
+for (index, key) in keys.enumerated() {
+    (origins + index).initialize(to: Float(earlier[key] ?? 0) * Float(WordPairs.unit) / costScale)
+    (weights + index).initialize(to: origins[index])
+}
 squares.initialize(repeating: 0.01, count: keys.count)
 for round in 1...rounds {
     let right = Box(0)
@@ -168,7 +183,9 @@ for round in 1...rounds {
                     squares[feature] += gradient * gradient
                     let rate = learningRate / squares[feature].squareRoot()
                     let weight = weights[feature] - rate * gradient
-                    weights[feature] = weight > 0 ? max(0, weight - rate * regularization) : min(0, weight + rate * regularization)
+                    let origin = origins[feature]
+                    weights[feature] =
+                        weight > origin ? max(origin, weight - rate * regularization) : min(origin, weight + rate * regularization)
                 }
             }
         }
