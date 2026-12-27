@@ -19,6 +19,15 @@ swift run -c release syrinx-train .build/evaluation/mozc.syrinxdict Training/pai
 Evaluation/run.sh
 ```
 
+文を少し足すだけのときは、今の重みから始める。足した文をファイルに分けて（`add.tsv`）、それだけで学習し、`phrases.tsv` にも足しておく。すべての文で学習し直すと、足した文と関係のない語の書き方も、学習のたびに少しずつ変わるため（スレッドが同じ重みを待たずに書き換えるので、同じ文からでも結果は同じにならない）。
+
+```sh
+cp Training/pairs.bin earlier.bin
+swift run -c release syrinx-train .build/evaluation/mozc.syrinxdict Training/pairs.bin --from earlier.bin add.tsv{,,,,,}
+```
+
+今の `pairs.bin` は、すべての文で学習した重みに、`phrases.tsv` の終わりの方（「さっきの件は」から後ろ）をこの方法で足したもの。反対の例（「剣を抜く」「戦闘を始める」など）も一緒に入れて、片方に寄りすぎないようにする。`counters.tsv` は足すときには使わない。Wikipediaの「号」の文と釣り合わせたものなので、これだけを学ぶと「2号」が「2合」になる。
+
 - 学習に使う辞書は、`pairs.bin` を入れたものでも入れていないものでもよい。入っている重みは使わない
 - Tatoebaの文はWikipediaより日常の入力に近いので、3回ずつ数える。Wikipediaの文を増やすと、書き言葉の正解率は上がるが、日常の入力では下がった
 - `--homophones` の後の文からは、同じ読みの別の語（「来て」と「着て」）の見分け方だけを学ぶ。かなと漢字のどちらで書くかの違いと、語そのものの使われやすさは学ばない。字幕やWikipediaの書き方の癖が、普段の入力に移らないようにするため
