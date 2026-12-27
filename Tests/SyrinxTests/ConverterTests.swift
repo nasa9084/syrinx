@@ -171,6 +171,34 @@ struct ConverterTests {
         #expect(converter.candidates(for: "はしをわたる").first?.text == "箸を渡る")
     }
 
+    @Test func forgetsWhatWasTakenBack() {
+        let converter = Converter(dictionary: dictionary)
+        converter.learn("端", for: "はし")
+        let before = converter.history
+        converter.learn("箸", for: "はし", after: "端")
+        #expect(converter.candidates(for: "はし").first?.text == "箸")
+        converter.unlearn()
+        #expect(converter.history == before)
+        #expect(converter.candidates(for: "はし").first?.text == "端")
+        // Only the last one
+        converter.unlearn()
+        #expect(converter.history == before)
+    }
+
+    @Test func putsBackWhatLearningPushedDown() {
+        let converter = Converter(dictionary: dictionary)
+        #expect(!converter.learnAsTyped("、"))
+        converter.learn("，", for: "、")
+        #expect(converter.candidates(for: "、").first?.text == "，")
+        #expect(converter.learnAsTyped("、"))
+        #expect(converter.candidates(for: "、").first?.text == "、")
+        #expect(!converter.learnAsTyped("、"))
+        // Would not come first without learning either
+        converter.learn("箸", for: "はし")
+        #expect(!converter.learnAsTyped("はし"))
+        #expect(converter.candidates(for: "はし").first?.text == "箸")
+    }
+
     @Test func learnsWhichWordFollowsAnother() {
         let converter = Converter(dictionary: dictionary)
         converter.learn("ワタル", for: "わたる")

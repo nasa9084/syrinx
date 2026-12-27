@@ -43,6 +43,8 @@ converter.userWords = [
 // 学習。contextは前にある文で、直前の単語との組を覚えるのに使う
 converter.learn("箸", for: "はし", after: "新しい")  // 予測した候補では、読みにcandidate.readingを渡す
 converter.candidates(for: "はし", after: "新しい")
+converter.unlearn()  // 最後に覚えたものを忘れる。確定してすぐ消されたときに使う
+converter.learnAsTyped("、")  // 変換せずに確定したとき。学習のせいで先頭でなくなっていたら（「・」など）、元に戻す
 let saved = try JSONEncoder().encode(converter.history)  // 次の起動時に converter.history へ戻す。空にすると忘れる
 ```
 
