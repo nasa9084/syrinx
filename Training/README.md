@@ -26,7 +26,7 @@ cp Training/pairs.bin earlier.bin
 swift run -c release syrinx-train .build/evaluation/mozc.syrinxdict Training/pairs.bin --from earlier.bin add.tsv{,,,,,}
 ```
 
-今の `pairs.bin` は、すべての文で学習した重みに、`phrases.tsv` の終わりの方（「さっきの件は」から後ろ）をこの方法で足したもの。反対の例（「剣を抜く」「戦闘を始める」など）も一緒に入れて、片方に寄りすぎないようにする。`counters.tsv` は足すときには使わない。Wikipediaの「号」の文と釣り合わせたものなので、これだけを学ぶと「2号」が「2合」になる。
+今の `pairs.bin` は、すべての文で学習した重みに、`phrases.tsv` の終わりの方（「さっきの件は」から後ろ）をこの方法で足したもの。反対の例（「剣を抜く」「戦闘を始める」など）も一緒に入れて、片方に寄りすぎないようにする。「引き落とし額」から後ろ（「引き落とし学」になるのを直した例）は、6回では「振込額」などが直らず、15回ずつ数えた。`counters.tsv` は足すときには使わない。Wikipediaの「号」の文と釣り合わせたものなので、これだけを学ぶと「2号」が「2合」になる。
 
 - 学習に使う辞書は、`pairs.bin` を入れたものでも入れていないものでもよい。入っている重みは使わない
 - Tatoebaの文はWikipediaより日常の入力に近いので、3回ずつ数える。Wikipediaの文を増やすと、書き言葉の正解率は上がるが、日常の入力では下がった
