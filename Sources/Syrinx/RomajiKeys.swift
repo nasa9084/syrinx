@@ -1,7 +1,12 @@
 /// The keys of a romaji keyboard, and what they write
 package enum RomajiKeys {
-    /// What each run of keys writes
-    private static let kana: [[UInt8]: [UInt16]] = {
+    /// What runs of keys write. Each key leads from a node to another, and a whole run to what it writes
+    private struct Trie {
+        /// For each node, the node after each of the 128 keys, or 0
+        var next = [UInt16](repeating: 0, count: 128)
+        var kana: [[UInt16]] = [[]]
+    }
+    private static let trie: Trie = {
         var table: [String: String] = [:]
         let vowels = ["a", "i", "u", "e", "o"]
         func add(_ consonants: String, _ row: String) {
@@ -29,23 +34,43 @@ package enum RomajiKeys {
         for (key, symbol) in [("-", "ー"), (",", "、"), (".", "。"), ("?", "？"), ("!", "！"), ("[", "「"), ("]", "」"), ("/", "・"), ("~", "〜"), ("(", "（"), (")", "）")] {
             table[key] = symbol
         }
-        return Dictionary(uniqueKeysWithValues: table.map { (Array($0.key.utf8), Array($0.value.utf16)) })
+        var trie = Trie()
+        for (keys, text) in table {
+            var node = 0
+            for key in keys.utf8 {
+                let place = node * 128 + Int(key)
+                if trie.next[place] == 0 {
+                    trie.next[place] = UInt16(trie.kana.count)
+                    trie.next += [UInt16](repeating: 0, count: 128)
+                    trie.kana.append([])
+                }
+                node = Int(trie.next[place])
+            }
+            trie.kana[node] = Array(text.utf16)
+        }
+        return trie
     }()
-    private static let longest = 4
 
     package static func isLetter(_ key: UInt8) -> Bool { (0x61...0x7A).contains(key) }
 
     /// The kana the keys write. Letters that write nothing stay as they are. `isWhole` if there are none
     package static func convert(_ keys: [UInt8]) -> (kana: [UInt16], isWhole: Bool) {
+        let trie = trie
         var result: [UInt16] = []
+        result.reserveCapacity(keys.count)
         var isWhole = true
         var index = 0
         while index < keys.count {
             let key = keys[index]
-            var length = min(longest, keys.count - index)
-            while length > 0, kana[Array(keys[index..<(index + length)])] == nil { length -= 1 }
+            // The longest run that writes something
+            var (node, length, found) = (0, 0, 0)
+            for end in index..<keys.count {
+                node = keys[end] < 128 ? Int(trie.next[node * 128 + Int(keys[end])]) : 0
+                if node == 0 { break }
+                if !trie.kana[node].isEmpty { (length, found) = (end - index + 1, node) }
+            }
             if length > 0 {
-                result += kana[Array(keys[index..<(index + length)])]!
+                result += trie.kana[found]
                 index += length
             } else if isLetter(key), index + 1 < keys.count, keys[index + 1] == key {
                 result.append(0x3063)  // っ
@@ -90,7 +115,7 @@ struct KeySlip {
 
         /// How much cheaper the meant reading must be than the typed one
         var cost: Int32 { Self.costs[rawValue] }
-        private static let costs: [Int32] = [5_000, 5_800, 5_400, 6_200, 9_000]
+        private static let costs: [Int32] = [5_500, 6_000, 5_000, 6_000, 8_300]
         /// The same while only the costs of the words are known, to choose which readings to try
         var firstCost: Int32 { Self.firstCosts[rawValue] }
         private static let firstCosts: [Int32] = [2_200, 3_000, 2_300, 3_000, 3_700]

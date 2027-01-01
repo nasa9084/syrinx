@@ -158,6 +158,15 @@ struct ConverterTests {
         #expect(converter.candidates(for: "はしを", after: "あの本の").first?.text == "橋を")
     }
 
+    @Test func takesWordsOfTheUserThatAreInNoStatistics() throws {
+        let grams: [(String, Float)] = [("橋", -1), ("を", -1), ("渡", -2), ("る", -1)]
+        let converter = Converter(dictionary: try makeDictionary(statistics: statistics(grams: grams, pairs: [])))
+        #expect(converter.candidates(for: "はしをわたる").first?.text == "橋を渡る")
+        converter.userWords = [UserWord(reading: "はし", text: "葉詩")]
+        // Not thousands of times less likely than the others
+        #expect(converter.candidates(for: "はしをわたる").contains { $0.text == "葉詩を渡る" })
+    }
+
     @Test func refusesBrokenStatistics() throws {
         var broken = statistics(grams: [("橋", -1)], pairs: [])
         broken.removeLast(100)
@@ -613,6 +622,8 @@ struct ConverterTests {
         #expect(digits("百円") == "100円")
         #expect(digits("四時に") == "4時に")
         #expect(digits("十%") == "10%")
+        #expect(digits("卵を十個買って十キロ走った") == "卵を10個買って10キロ走った")
+        #expect(digits("三階の二百五号室") == "3階の205号室")
         for text in ["五十嵐", "八百屋", "数十人", "一人", "十分", "二三日", "第三十回", "今日", "一時", "千曲川", "百人一首"] { #expect(digits(text) == nil) }
         func prefersDigits(_ text: String) -> Bool { Rewrites.prefersDigits(Array(text.utf16)) }
         for text in ["二十五日", "二十万円", "六十キロ"] { #expect(prefersDigits(text)) }

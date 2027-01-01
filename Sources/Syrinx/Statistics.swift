@@ -45,25 +45,33 @@ package struct Statistics {
     /// Compares the ways to write one reading coming after the same text
     final class Scorer {
         /// What each says, in units of cost (fitted to sentences that are not counted)
-        private static let gramWeight : Float = 640
-        private static let nearWeight : Float = 100
-        private static let averageWeight : Float = 220
-        private static let farWeight : Float = 240
-        private static let contextWeight : Float = 1_200
+        private static let gramWeight: Float = 640
+        private static let nearWeight: Float = 120
+        private static let averageWeight: Float = 220
+        private static let farWeight: Float = 240
+        private static let contextWeight: Float = 1_200
         /// How far apart two words may be
         private static let distance = 60
 
         private let statistics: Statistics
         private let history: [UInt16]
+        /// A word alone may not be the start of a sentence, as the statistics would have it
+        private let isAlone: Bool
+        private static let longestWord = 6
         private let context: [Topic]
         private var gramCache = [Gram](repeating: Gram(), count: 1 << 11)
         private var pairCache = [(key: UInt64, value: Float)](repeating: (0, 0), count: 1 << 12)
 
         private static let start: UInt16 = 1
+        /// Stands for a word of the user's, which the statistics may have never seen. No character has this number
+        static let userWord: UInt16 = 0xFFFF
+        private static let userWordLikelihood: Float = -1
         private static let sentenceEnds = UnitSet("。？！?!".utf16)
 
-        init(_ statistics: Statistics, after line: [UInt16]) {
+        /// `count`: how long the reading is
+        init(_ statistics: Statistics, after line: [UInt16], count: Int) {
             self.statistics = statistics
+            isAlone = line.isEmpty && count <= Self.longestWord
             let line = WordPairs.withoutNumbers(Array(line.suffix(Self.distance)))
             let sentence = line.lastIndex(where: Self.sentenceEnds.contains).map { line[($0 + 1)...] } ?? line[...]
             history = [Self.start] + sentence
@@ -93,7 +101,8 @@ package struct Statistics {
                 near = sum
                 average = Self.averageWeight * sum / max(1, count).squareRoot() + Self.contextWeight * contextSum / max(1, contextCount).squareRoot()
             }
-            return Int32(-Self.gramWeight * likelihood(of: text) - Self.nearWeight * near - Self.farWeight * far - average)
+            let gramWeight = isAlone ? Self.gramWeight / 2 : Self.gramWeight
+            return Int32(-gramWeight * likelihood(of: text) - Self.nearWeight * near - Self.farWeight * far - average)
         }
 
         // MARK: - Characters
@@ -115,6 +124,13 @@ package struct Statistics {
             for index in units.indices { last = gram(endingAt: index, of: units, from: 0, after: last) }
             var sum: Float = 0
             for unit in text {
+                if unit == Self.userWord {
+                    // Nothing is known of what comes after it either
+                    sum += Self.userWordLikelihood
+                    sentenceStart = units.count
+                    last = Gram()
+                    continue
+                }
                 let unit: UInt16 = switch unit {
                 case 0x2C: 0x3001
                 case 0x21: 0xFF01

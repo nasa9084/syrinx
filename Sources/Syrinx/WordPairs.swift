@@ -191,10 +191,11 @@ extension Lattice {
     /// How much cheaper a word is when the text before the reading has it already: people go on about the same things
     private static let repeatedWordBonus: Int32 = 1_000
 
-    /// How much dearer than the best path the others may be to be worth offering (measured with Evaluation/run.sh)
-    static let farFromBest: Int32 = 2_500
+    /// How much dearer than the best path the others may be to be worth offering (measured with Evaluation/run.sh).
+    /// The statistics set them further apart
+    private var farFromBest: Int32 { dictionary.statistics == nil ? 2_500 : 3_500 }
     /// And those that only write a particle of the best path as another word: さすが2 for さすがに. 保守派 for 保守は is not that far
-    private static let farFromParticle: Int32 = 1_200
+    private var farFromParticle: Int32 { dictionary.statistics == nil ? 1_200 : 1_700 }
 
     /// Leaves out what hardly anyone means: words pieced together (強は for 今日は) and particles turned into other words.
     /// A single word stays, however rare. `paths` come from `rankedPaths`
@@ -203,8 +204,8 @@ extension Lattice {
         let particles = Set(best.nodes.filter { nodes[$0].start > 0 && isCharacterAsTyped(nodes[$0]) }.map { nodes[$0].start })
         return paths.filter { path in
             let distance = path.cost - best.cost
-            if path.nodes.count == 1 || distance < Self.farFromParticle { return true }
-            guard distance < Self.farFromBest else { return false }
+            if path.nodes.count == 1 || distance < farFromParticle { return true }
+            guard distance < farFromBest else { return false }
             return !path.nodes.contains { index in
                 let node = nodes[index]
                 return node.end == node.start + 1 && particles.contains(node.start) && !isCharacterAsTyped(node)
@@ -234,10 +235,14 @@ extension Lattice {
         var paths = paths(limit: max(limit, Self.firstPaths))
         guard !paths.isEmpty else { return [] }
         let line = line
-        let scorer = dictionary.statistics.map { Statistics.Scorer($0, after: line) }
+        let scorer = dictionary.statistics.map { Statistics.Scorer($0, after: line, count: reading.count) }
         func rank(_ path: inout Path) {
             path.cost -= dictionary.wordPairs.bonus(of: path.text, after: line)
-            if let scorer { path.cost += scorer.cost(of: path.text) }
+            if let scorer {
+                // A word of the user's is not worse for being in no statistics
+                let cost = scorer.cost(of: path.text)
+                path.cost += path.nodes.contains { isUserWord(nodes[$0]) } ? min(cost, scorer.cost(of: textWithoutUserWords(of: path))) : cost
+            }
             for node in path.nodes where isInContext(nodes[node]) { path.cost -= Self.repeatedWordBonus }
         }
         let cheapest = paths[0]
@@ -260,6 +265,16 @@ extension Lattice {
         // Those that cost the same keep their order
         let order = paths.indices.sorted { (paths[$0].cost, $0) < (paths[$1].cost, $1) }
         return withoutWrongNumbers(order.map { paths[$0] }).prefix(limit).map { $0 }
+    }
+
+    private func isUserWord(_ node: Node) -> Bool { node.word <= Node.firstUserWord && node.word > Node.number }
+
+    private func textWithoutUserWords(of path: Path) -> [UInt16] {
+        var text: [UInt16] = []
+        for index in path.nodes {
+            if isUserWord(nodes[index]) { text.append(Statistics.Scorer.userWord) } else { appendText(of: nodes[index], to: &text) }
+        }
+        return text
     }
 
     private struct Change {

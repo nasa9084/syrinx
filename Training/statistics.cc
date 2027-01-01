@@ -32,7 +32,7 @@ constexpr int kOrder = 6;                                         // characters 
 constexpr int kLeastCount[kOrder + 1] = {0, 1, 1, 3, 4, 5, 6};    // a sequence of n characters is seen this often
 constexpr double kLeastGain = 13;                                 // and it changes what the shorter one says by this much
 constexpr double kKanaGain = 0.2;                                 // Kana are as they were typed. What follows them seldom matters
-constexpr double kLeastSurprise = 12;                             // log likelihood ratio of a pair of words against chance
+constexpr double kLeastSurprise = 30;                             // log likelihood ratio of a pair of words against chance
 constexpr int kDistance = 60;                                     // characters between two words that are near
 
 constexpr int kThreads = 4;
