@@ -14,6 +14,9 @@ struct SpelledPhrase {
     /// Enough to win over 夜時, but not over よじ登る
     private static let fourCost: Int32 = 4_500
 
+    /// ごてんに is 5.2 in an earthquake of 5.2, but 5点に when five of something go somewhere
+    private static let decimalCost: Int32 = 6_500
+
     private init(_ digits: String, _ kanji: String, cost: Int32? = certainCost) {
         self.digits = Array(digits.utf16)
         self.kanji = Array(kanji.utf16)
@@ -21,7 +24,7 @@ struct SpelledPhrase {
     }
 
     init?(_ reading: ArraySlice<UInt16>) {
-        guard let phrase = Self.pairs[Array(reading)] ?? Self.time(reading) ?? Self.decimal(reading) ?? Self.fraction(reading) else { return nil }
+        guard let phrase = Self.pairs[Array(reading)] ?? Self.time(reading) ?? Self.decimal(reading) ?? Self.fraction(reading) ?? Self.code(reading) else { return nil }
         self = phrase
     }
 
@@ -29,7 +32,7 @@ struct SpelledPhrase {
     static func canEnd(with unit: UInt16) -> Bool { endings.contains(unit) }
     static func canBegin(with unit: UInt16) -> Bool { beginnings.contains(unit) }
     private static let beginnings = Set("いにさよしごろなはきくせひじれぜ".utf16)
-    private static let endings = Set(pairs.keys.compactMap(\.last) + "じんいちにごろくなはうぜ".utf16)
+    private static let endings = Set(pairs.keys.compactMap(\.last) + "じんいちにごろくなはうぜる".utf16)
 
     private static func kanji(_ number: Int) -> String { number == 0 ? "〇" : String(decoding: Rewrites.inKanji(number), as: UTF16.self) }
 
@@ -144,6 +147,30 @@ struct SpelledPhrase {
         // さんてんに is 3点に
         return SpelledPhrase(
             "\(value).\(fraction)", "\(kanji(value))・\(fraction.map { kanji($0.wholeNumberValue ?? 0) }.joined())",
-            cost: fraction.count >= 2 || value == 0 ? certainCost : nil)
+            cost: fraction.count >= 2 || value == 0 || value > 10 ? certainCost : decimalCost)
+    }
+
+    // MARK: - Numbers read digit by digit
+
+    private static let zeros = ["まる", "ぜろ", "れい"].map { Array($0.utf16) }
+
+    /// さんまるに (302), as in the number of a room
+    private static func code(_ reading: ArraySlice<UInt16>) -> SpelledPhrase? {
+        guard reading.count >= 4 else { return nil }
+        var digits: [Int] = []
+        var rest = reading
+        while !rest.isEmpty {
+            if let zero = zeros.first(where: { rest.starts(with: $0) }) {
+                digits.append(0)
+                rest = rest.dropFirst(zero.count)
+            } else if let digit = digitReadings.first(where: { rest.starts(with: $0.reading) }) {
+                digits.append(digit.value)
+                rest = rest.dropFirst(digit.reading.count)
+            } else {
+                return nil
+            }
+        }
+        guard (3...4).contains(digits.count), digits[0] != 0, digits.dropFirst().dropLast().contains(0) else { return nil }
+        return SpelledPhrase(digits.map(String.init).joined(), digits.map(kanji).joined(), cost: certainCost)
     }
 }

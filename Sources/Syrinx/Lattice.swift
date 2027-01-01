@@ -194,7 +194,8 @@ struct Lattice {
     private mutating func entry(at position: Int, left: UInt16) -> (cost: Int32, node: Int32) {
         if let entry = columns[position].entries[left] { return entry }
         var best: (cost: Int32, node: Int32) = (.max, -1)
-        for exit in columns[position].exits {
+        // The cheapest first, and no connection costs less than nothing
+        for exit in columns[position].exits where position == 0 || exit.cost < best.cost {
             let cost = exit.cost + transitionCost(right: exit.right, left: left, position: position)
             if cost < best.cost { best = (cost, exit.node) }
         }
@@ -216,6 +217,9 @@ struct Lattice {
         guard let before else { return cost - history.pairBonus(context: context, word: node.word) }
         return cost - history.pairBonus(previous: before.word, word: node.word)
     }
+
+    /// The start of the earliest word that may still go on at the end of the reading
+    var earliestUnfinished: Int { columns[reading.count].cursors.lazy.map { Int($0.start) }.min() ?? reading.count }
 
     /// The cost of ending the text after a word
     func endCost(right: UInt16) -> Int32 {

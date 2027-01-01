@@ -33,6 +33,8 @@ public struct DictionaryBuilder {
     public var symbols: [(reading: String, text: String, isRare: Bool)] = []
     /// Which words go together: the key and the weight of each feature (WordPairs)
     public var wordPairs: [(key: UInt32, weight: Int8)] = []
+    /// What Training/statistics.cc writes
+    public var statistics = Data()
     /// Whether a phrase ends between a word with the right id and one with the left id
     public var isPhraseBoundary: (_ right: Int, _ left: Int) -> Bool = { _, _ in false }
 
@@ -170,6 +172,8 @@ public struct DictionaryBuilder {
         set(.pairKeys, features.map(\.key))
         set(.pairWeights, features.map(\.weight))
         set(.pairStarts, features.isEmpty ? [] : WordPairs.starts(of: features.map(\.key)))
+
+        sections[.statistics] = statistics
 
         var file = Data()
         func append(_ value: some FixedWidthInteger) {

@@ -297,6 +297,58 @@ public final class Converter {
         return candidates
     }
 
+    /// For experiments: each reading the keys may stand for, with what slip (-1: none), and the cost of the best way to write it
+    package func slips(_ keys: String, after context: String) -> [(reading: String, kind: Int, cost: Int32)] {
+        let units = Array(keys.utf8)
+        let (typed, isWhole) = RomajiKeys.convert(units)
+        setReading(typed, after: context)
+        var costs = TailCosts(of: lattice)
+        var readings: [(reading: [UInt16], kind: Int, cost: Int32)] = KeySlip.candidates(for: units, besides: typed).map { slip in
+            return (slip.reading, slip.kind.rawValue, costs.leastCost(of: slip.reading, in: &lattice) + slip.kind.firstCost)
+        }
+        readings.sort { $0.cost < $1.cost }
+        readings = [(typed, isWhole ? -1 : -2, Int32(0))] + readings.prefix(12)
+        return readings.map { reading, kind, _ in
+            lattice.setReading(reading)
+            return (String(decoding: reading, as: UTF16.self), kind, lattice.rankedPaths(limit: 1)[0].cost)
+        }
+    }
+
+    /// For experiments: the ways to write a reading, with their costs
+    package func scored(_ reading: String, after context: String, limit: Int) -> [(text: String, cost: Int32)] {
+        setReading(Array(reading.utf16), after: context)
+        return lattice.rankedPaths(limit: limit).map { (String(decoding: $0.text, as: UTF16.self), $0.cost) }
+    }
+
+    /// The best ways to write what the keys of a romaji keyboard were meant to say, allowing for one slip: a key beside the right one,
+    /// left out, typed twice or swapped with the next. Best first. `reading` is what the keys should have written
+    package func candidates(forKeys keys: String, after context: String = "", limit: Int = 10) -> [Candidate] {
+        let units = Array(keys.utf8)
+        let (typed, isWhole) = RomajiKeys.convert(units)
+        guard !typed.isEmpty else { return [] }
+        setReading(typed, after: context)
+        var costs = TailCosts(of: lattice)
+        // Those likeliest without the words that go together, which take long to look at
+        var readings: [(reading: [UInt16], penalty: Int32, cost: Int32)] = KeySlip.candidates(for: units, besides: typed).map { slip in
+            return (slip.reading, slip.kind.cost, costs.leastCost(of: slip.reading, in: &lattice) + slip.kind.firstCost)
+        }
+        readings.sort { $0.cost < $1.cost }
+        readings = [(typed, isWhole ? Int32(0) : KeySlip.leftoverCost, Int32(0))] + readings.prefix(KeySlip.triedReadings)
+        var found: [(text: [UInt16], reading: [UInt16], cost: Int32)] = []
+        for (reading, penalty, _) in readings {
+            lattice.setReading(reading)
+            let paths = lattice.withoutUnlikely(lattice.rankedPaths(limit: limit))
+            found += paths.map { ($0.text, reading, $0.cost + penalty) }
+        }
+        found.sort { $0.cost < $1.cost }
+        var seen = Set<[UInt16]>()
+        return found.filter { seen.insert($0.text).inserted }.prefix(limit).map {
+            Candidate(
+                text: String(decoding: $0.text, as: UTF16.self), reading: String(decoding: $0.reading, as: UTF16.self),
+                readingLength: typed.count, kind: $0.reading == typed ? .conversion : .correction)
+        }
+    }
+
     /// The best way to write the reading with marks added to it, if that makes it likelier than as it was typed
     private func correction(of units: [UInt16]) -> (text: [UInt16], reading: [UInt16], gain: Int32, firstPhrase: FirstPhrase)? {
         var correcting = self.correcting.flatMap { $0.context == lattice.context ? $0 : nil }

@@ -12,7 +12,7 @@ package struct WordPairs {
 
     package static let bucketBits = 14
     /// How much of the text before counts as around the reading
-    private static let contextLength = 20
+    package static let contextLength = 60
     /// The cost a weight of 1 stands for
     package static let unit: Int32 = 25
 
@@ -45,9 +45,9 @@ package struct WordPairs {
 
     // MARK: - Features
 
-    private enum Kind: UInt32 {
-        case wordAndKana = 1, wordAndTwoKana, kanaBefore, wordBefore, wordAndKanaBefore, kanaAfterCharacter, kana, wordBeforeNumber
-        case wordAndThreeKana
+    private enum Kind: UInt64 {
+        case wordAndKana = 1, wordAndTwoKana, kanaBefore, wordBefore, wordAndKanaBefore, kanaAfterCharacter, kana, secondWordBefore
+        case wordAndThreeKana, longKanaBefore, kanaAround, near
     }
 
     private enum CharacterClass {
@@ -71,13 +71,43 @@ package struct WordPairs {
         var kana: Range<Int>
     }
 
-    /// Calls `body` with the key of each feature that has a character of `text` in it. `onlyPairs` leaves out those that say
-    /// little more than how common a word is
-    package static func forEachFeature(
-        of text: [UInt16], after context: [UInt16], onlyPairs: Bool = false, _ body: (UInt32) -> Void
-    ) {
-        let context = Array(context.suffix(contextLength))
-        let units = context + text
+    /// 一二三四五六七八九十百千万億
+    private static let kanjiNumbers = Set("一二三四五六七八九十百千万億".utf16)
+    private static let one = "一".utf16.first!
+    /// As in Training/prepare.py
+    private static let counters = Set("人年月日時分階本枚個円回度歳つ秒畳泊番週点冊匹割名席軒台件位代倍号段章杯頭通着社".utf16)
+
+    /// A number with a counter is the same as any other: 三十分, 30分 and 5分 become 0分. 一番 and 一部 are words of their own
+    package static func withoutNumbers(_ text: [UInt16]) -> [UInt16] {
+        guard text.contains(where: { isDigit($0) || kanjiNumbers.contains($0) }) else { return text }
+        var result: [UInt16] = []
+        var index = 0
+        while index < text.count {
+            guard isDigit(text[index]) || kanjiNumbers.contains(text[index]) else {
+                result.append(text[index])
+                index += 1
+                continue
+            }
+            var end = index + 1
+            while end < text.count, isDigit(text[end]) || kanjiNumbers.contains(text[end]) { end += 1 }
+            let isNumber = isDigit(text[index]) || end - index > 1 || text[index] != one && end < text.count && counters.contains(text[end])
+            if isNumber { result.append(0x30) } else { result += text[index..<end] }
+            index = end
+        }
+        return result
+    }
+
+    /// What a sentence is about: words of kanji cut into pairs of characters, and words of katakana
+    private struct Topic {
+        var hash: UInt64
+        var end: Int
+    }
+    private static let longestTopicDistance = 60
+
+    /// Calls `body` with the key of each feature that has a character of `text` in it
+    package static func forEachFeature(of text: [UInt16], after context: [UInt16], _ body: (UInt32) -> Void) {
+        let context = withoutNumbers(Array(context.suffix(contextLength)))
+        let units = context + withoutNumbers(text)
         var runs = [Run(word: 0..<0, kana: 0..<0)]
         var start = 0
         while start < units.count {
@@ -92,43 +122,60 @@ package struct WordPairs {
             start = end
         }
 
-        func key(_ kind: Kind, _ parts: Range<Int>...) -> UInt32 {
-            var hash: UInt64 = 0xCBF2_9CE4_8422_2325 ^ UInt64(kind.rawValue)
-            for part in parts {
-                var isNumber = false
-                for index in part {
-                    // What follows a number has little to do with which one it is
-                    let isDigit = Self.isDigit(units[index])
-                    if !(isDigit && isNumber) { hash = (hash ^ (isDigit ? 0x30 : UInt64(units[index]))) &* 0x100_0000_01B3 }
-                    isNumber = isDigit
-                }
-                hash = (hash ^ 0x1_0000) &* 0x100_0000_01B3
-            }
-            hash = (hash ^ hash >> 32) &* 0x9E37_79B9_7F4A_7C15
+        func add(_ part: Range<Int>, to hash: UInt64) -> UInt64 {
+            var hash = hash
+            for index in part { hash = (hash ^ UInt64(units[index])) &* 0x100_0000_01B3 }
+            return (hash ^ 0x1_0000) &* 0x100_0000_01B3
+        }
+        func finish(_ hash: UInt64) -> UInt32 {
+            let hash = (hash ^ hash >> 32) &* 0x9E37_79B9_7F4A_7C15
             return UInt32(truncatingIfNeeded: hash >> 32)
+        }
+        let seed: UInt64 = 0xCBF2_9CE4_8422_2325
+        func key(_ kind: Kind, _ parts: Range<Int>...) -> UInt32 {
+            var hash = seed ^ kind.rawValue
+            for part in parts { hash = add(part, to: hash) }
+            return finish(hash)
         }
         for index in runs.indices {
             let (word, kana) = (runs[index].word, runs[index].kana)
             if !word.isEmpty, word.upperBound > context.count {
-                if !onlyPairs { body(key(.wordAndKana, word, kana.prefix(1))) }
+                body(key(.wordAndKana, word, kana.prefix(1)))
                 if kana.count > 1 { body(key(.wordAndTwoKana, word, kana.prefix(2))) }
                 if kana.count > 2 { body(key(.wordAndThreeKana, word, kana.prefix(3))) }
                 let before = runs[index - 1]
                 // The end of a compound says what it is
                 let beforeWord = before.word.suffix(2)
-                if !onlyPairs { body(key(.kanaBefore, before.kana.isEmpty ? beforeWord : before.kana.suffix(2), word)) }
+                body(key(.kanaBefore, before.kana.isEmpty ? beforeWord : before.kana.suffix(2), word))
+                if before.kana.count > 2 { body(key(.longKanaBefore, before.kana.suffix(4), word)) }
+                if !before.kana.isEmpty, !kana.isEmpty { body(key(.kanaAround, before.kana.suffix(1), word, kana.prefix(1))) }
                 if !before.word.isEmpty {
                     body(key(.wordBefore, beforeWord, word))
                     body(key(.wordAndKanaBefore, beforeWord, before.kana.suffix(2), word))
                     // 米を2合, but 2号
-                    if index >= 2, before.kana.isEmpty, before.word.allSatisfy({ Self.isDigit(units[$0]) }) {
-                        body(key(.wordBeforeNumber, runs[index - 2].word.suffix(2), word))
-                    }
+                    if index >= 2, !runs[index - 2].word.isEmpty { body(key(.secondWordBefore, runs[index - 2].word.suffix(2), word)) }
                 }
             }
             if kana.upperBound > context.count, !kana.isEmpty {
                 if kana.count <= 6 { body(key(.kanaAfterCharacter, word.suffix(1), kana)) }
                 body(key(.kana, kana.prefix(6)))
+            }
+        }
+
+        // Words anywhere near: 池 and 鯉
+        var topics: [Topic] = []
+        topics.reserveCapacity(32)
+        for run in runs.dropFirst() where !run.word.isEmpty {
+            switch CharacterClass(units[run.word.lowerBound]) {
+            case .kanji where run.word.count > 2:
+                for start in run.word.dropLast() { topics.append(Topic(hash: add(start..<(start + 2), to: seed ^ Kind.near.rawValue), end: start + 2)) }
+            case .kanji, .katakana: topics.append(Topic(hash: add(run.word, to: seed ^ Kind.near.rawValue), end: run.word.upperBound))
+            default: continue
+            }
+        }
+        for (index, topic) in topics.enumerated() where topic.end > context.count {
+            for other in topics[..<index] where topic.end - other.end <= longestTopicDistance {
+                body(finish(other.hash &* 0x9E37_79B9_7F4A_7C15 ^ topic.hash))
             }
         }
     }
@@ -167,17 +214,85 @@ extension Lattice {
         return text == [reading[Int(node.start)]]
     }
 
-    /// The cheapest ways to write the reading (`paths`), put in order with the words that go together and those written before
+    /// Paths with a word this much dearer than the cheapest may still win with the words that go together
+    private static let farFromCheapest: Int32 = 5_000
+    private static let triedChanges = 60
+
+    /// The ways to write the reading, put in order with the words that go together and those written before.
+    ///
+    /// Starts from the cheapest (`paths`). A long reading has several words to choose, and the cheapest paths are not enough for
+    /// every combination. So the best of them is then changed one word at a time, keeping each change that makes it better
     func rankedPaths(limit: Int) -> [Path] {
         var paths = paths(limit: max(limit, 20))
+        guard !paths.isEmpty else { return [] }
         let line = line
-        for index in paths.indices {
-            paths[index].cost -= dictionary.wordPairs.bonus(of: paths[index].text, after: line)
-            for node in paths[index].nodes where isInContext(nodes[node]) { paths[index].cost -= Self.repeatedWordBonus }
+        let scorer = dictionary.statistics.map { Statistics.Scorer($0, after: line) }
+        func rank(_ path: inout Path) {
+            path.cost -= dictionary.wordPairs.bonus(of: path.text, after: line)
+            if let scorer { path.cost += scorer.cost(of: path.text) }
+            for node in path.nodes where isInContext(nodes[node]) { path.cost -= Self.repeatedWordBonus }
+        }
+        let cheapest = paths[0]
+        for index in paths.indices { rank(&paths[index]) }
+        var texts = Set(paths.map(\.text))
+        if !dictionary.wordPairs.keys.isEmpty || scorer != nil {
+            var best = paths.min { $0.cost < $1.cost }!
+            let changes = changes(of: cheapest)
+            var isChanged = true
+            for _ in 0..<2 where isChanged {
+                isChanged = false
+                for change in changes {
+                    guard var path = applying(change, to: best), texts.insert(path.text).inserted else { continue }
+                    rank(&path)
+                    paths.append(path)
+                    if path.cost < best.cost { (best, isChanged) = (path, true) }
+                }
+            }
         }
         // Those that cost the same keep their order
         let order = paths.indices.sorted { (paths[$0].cost, $0) < (paths[$1].cost, $1) }
         return withoutWrongNumbers(order.map { paths[$0] }).prefix(limit).map { $0 }
+    }
+
+    private struct Change {
+        var start: Int32
+        var end: Int32
+        var words: ArraySlice<Int>
+    }
+
+    /// What is different in the cheapest paths through each of the other words
+    private func changes(of cheapest: Path) -> [Change] {
+        var tails = TailCosts(of: self)
+        let limit = cheapest.cost + Self.farFromCheapest
+        var changes: [(change: Change, cost: Int32)] = []
+        var seen = Set<[Int]>()
+        for index in nodes.indices where !cheapest.nodes.contains(index) {
+            guard let path = tails.path(through: index, limit: limit) else { continue }
+            let before = zip(path, cheapest.nodes).prefix { $0 == $1 }.count
+            let after = zip(path.reversed(), cheapest.nodes.reversed()).prefix { $0 == $1 }.count
+            let words = path[before..<max(before, path.count - after)]
+            guard let first = words.first, let last = words.last, seen.insert(Array(words)).inserted else { continue }
+            let node = nodes[index]
+            changes.append((Change(start: nodes[first].start, end: nodes[last].end, words: words), node.pathCost + tails.cost(from: Int(node.end), right: node.right)))
+        }
+        return changes.sorted { $0.cost < $1.cost }.prefix(Self.triedChanges).map(\.change)
+    }
+
+    /// A path with some of its words changed, or nil if it has no words that end where the change begins and ends
+    private func applying(_ change: Change, to path: Path) -> Path? {
+        guard let first = path.nodes.firstIndex(where: { nodes[$0].start == change.start }),
+            let last = path.nodes.firstIndex(where: { nodes[$0].end == change.end }), first <= last else { return nil }
+        let words = path.nodes[..<first] + change.words + path.nodes[(last + 1)...]
+        var new = Path(nodes: Array(words), text: [], cost: 0)
+        var previous: Node?
+        for index in words {
+            let node = nodes[index]
+            new.cost += transitionCost(from: previous, to: node) + node.wordCost
+            appendText(of: node, to: &new.text)
+            previous = node
+        }
+        new.cost += endCost(right: previous!.right)
+        return new
     }
 
     /// Leaves out the paths that cut a number wrong: 2十五日, and 二重5日 when 二十五日 is likelier. All of them if there is nothing else
@@ -186,7 +301,9 @@ extension Lattice {
         // Three words or more with a counter are a number, even if something learned or written before makes 2重5日 cheaper
         guard let best = sound.first(where: hasSpelledNumber) ?? sound.first else { return paths }
         let numbers = Rewrites.numbersToKeep(in: best.text) + best.nodes.compactMap { index in
-            nodes[index].word == Node.number ? SpelledPhrase(reading(of: nodes[index])).map { [$0.digits, $0.kanji] } : nil
+            // 5.2 may as well be 5点に
+            nodes[index].word == Node.number
+                ? SpelledPhrase(reading(of: nodes[index])).flatMap { ($0.cost ?? .max) <= SpelledPhrase.certainCost ? [$0.digits, $0.kanji] : nil } : nil
         }
         guard !numbers.isEmpty else { return sound }
         return [best] + sound.filter { path in
@@ -234,6 +351,6 @@ extension ConversionDictionary {
     package func unrankedTexts(for reading: String, after context: String, limit: Int) -> [(text: [UInt16], cost: Int32)] {
         var lattice = Lattice(dictionary: self, context: Array(context.utf16.suffix(Lattice.contextLength)))
         lattice.setReading(Array(reading.utf16))
-        return lattice.paths(limit: limit).map { ($0.text, $0.cost) }
+        return (statistics == nil ? lattice.paths(limit: limit) : lattice.rankedPaths(limit: limit)).map { ($0.text, $0.cost) }
     }
 }

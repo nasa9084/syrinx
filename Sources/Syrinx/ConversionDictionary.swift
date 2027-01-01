@@ -38,6 +38,7 @@ public final class ConversionDictionary: @unchecked Sendable {
     let userForms: [UserForm]
     let symbols: SymbolTable
     let wordPairs: WordPairs
+    let statistics: Statistics?
     private let connectionRows: UnsafeBufferPointer<UInt16>
     private let connectionColumns: UnsafeBufferPointer<UInt16>
     private let connectionCosts: UnsafeBufferPointer<Int16>
@@ -91,6 +92,9 @@ public final class ConversionDictionary: @unchecked Sendable {
         guard wordPairs.weights.count == wordPairs.keys.count,
             wordPairs.keys.isEmpty || wordPairs.starts.count == 1 << WordPairs.bucketBits + 1
         else { throw LoadError.truncated }
+        let statistics = try section(.statistics, UInt8.self)
+        self.statistics = Statistics(UnsafeRawBufferPointer(statistics))
+        guard statistics.isEmpty || self.statistics != nil else { throw LoadError.truncated }
         connectionRows = try section(.connectionRows)
         connectionColumns = try section(.connectionColumns)
         connectionCosts = try section(.connectionCosts)

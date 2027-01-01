@@ -6,7 +6,7 @@
 ///     ...section data
 package enum DictionaryFormat {
     package static let magic: UInt32 = 0x3144_5953  // "SYD1"
-    package static let version: UInt32 = 5
+    package static let version: UInt32 = 6
     package static let headerSize = 8 + Section.allCases.count * 16
 
     package enum Section: Int, CaseIterable {
@@ -54,6 +54,8 @@ package enum DictionaryFormat {
         case pairKeys
         case pairWeights
         case pairStarts
+        /// How often characters follow each other and words are near each other (Statistics). Empty in a dictionary without them
+        case statistics
     }
 
     /// Values of wordSurfaces for words written as their reading, so that they take no room in the pool
