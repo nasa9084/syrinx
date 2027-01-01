@@ -10,6 +10,9 @@
 | `homophones.tsv` | 同音異義語と、助詞を省いた短い話し言葉232問。Claudeが作った。`Training/phrases.tsv` と同じ種類の間違いを確かめるもので、エンジン同士の比較には使わない | そのまま使う |
 | `tatoeba.tsv` | 日常文1000問。Tatoebaの文のうち、ふりがなを人が確かめたもの（CC BY 2.0 FR） | `python3 prepare_public.py tatoeba …` |
 | `rohan.tsv` | 難しい語の多い書き言葉300問。ROHANコーパスの文（CC0） | `python3 prepare_public.py rohan …` |
+| `imebench-easy.tsv`・`-normal`・`-hard` | 紛れの少ない文300問、同音異義語のある文298問、数字・固有名詞・専門用語の多い文298問。[IME精度測定](https://github.com/Capitata-dev/ime-benchmark-system)（Capitata、CC BY 4.0）の文で、Claudeが書いたもの。ほかのIMEの出力も公開されている | `python3 prepare.py imebench sources/c3/ja_A.jsonl`（`ja_B`・`ja_C`） |
+| `imebench-posts.tsv` | SNSの投稿のような文203問。出どころは上と同じ。英単語の入る投稿は除いた | 同じ（`posts_ja.jsonl`） |
+| `imebench-context.tsv` | 前の文を見ないと決まらない同音異義語200問。出どころは上と同じ。AIなしでは半分ほどしか当たらないので、AIと組み合わせたときの採点に使う | 同じ（`ctx_ja.jsonl`） |
 | `user-sentences.tsv` | ユーザー辞書の語を使う文41問。`user-words.tsv` の40語を登録して変換する。Claudeが、変換結果を見る前に作った | そのまま使う |
 | `user-kinds-sentences.tsv` | 品詞を付けて登録した語を使う文59問。`user-kinds-words.tsv` の動詞・形容詞・人名・地名を登録して変換する。終わりの5問は、登録した名前と同じ読みの普通の語を使う文。Claudeが、変換結果を見る前に作った | そのまま使う |
 | AJIMEE-Bench | Wikipediaの文200問（CC BY-SA 3.0なので、ここには置かない） | `python3 prepare.py ajimee evaluation_items.json` |
@@ -28,7 +31,9 @@ python3 score.py ajimee.tsv own.tsv --errors --spelling
 
 濁点などの付け忘れは、`tatoeba.tsv` と上の1500語から印（濁点・半濁点・小さい文字）を1つずつ外した読みと、取り違えた読み（「ぱ」を「ば」、「っ」を「づ」）で採点する（`marks.py`）。補った答えが出る割合と、外していない読みの1位が変わらないことを見る。
 
-`--spelling` を付けると、「下さい」と「ください」、「私達」と「私たち」のような表記の違いを正解に数える（SudachiPyの正規化を使う）。公開データは表記が書き手によって違うので、エンジンの比較にはこちらを使う。まれに別の語（「一目」と「人目」）も同じとみなされる。
+`--spelling` を付けると、「下さい」と「ください」、「私達」と「私たち」のような表記の違い（SudachiPyの正規化を使う）と、「三十分」と「30分」のような数字の書き方の違いを正解に数える。公開データは表記が書き手によって違うので、エンジンの比較にはこちらを使う。まれに別の語（「一目」と「人目」）も同じとみなされる。
+
+`imebench-*.tsv` の文は学習に使わない。学習や間違い探しには、同じところで公開されている古い問題（`heldout/`）を使う。
 
 `run_mozc.py` はUbuntuのmozc_emacs_helper、`run_azookey.py` はazooKeyのCliToolで同じ問題を変換する。
 

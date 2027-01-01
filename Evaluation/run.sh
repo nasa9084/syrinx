@@ -26,6 +26,13 @@ for set in everyday homophones tatoeba rohan ajimee; do
   echo "$set: $(cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --time)"
 done
 
+# These have the text before, as in the keyboard. Without an AI, "context" is about a coin toss: it is there to measure one
+for set in easy normal hard posts context; do
+  grep -v '^#' "$here/imebench-$set.tsv" > "$work/imebench-$set.tsv"
+  cut -f1,3 "$work/imebench-$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" > "$work/imebench-$set.out"
+  echo "imebench-$set: $("$work/venv/bin/python" "$here/score.py" "$work/imebench-$set.tsv" "$work/imebench-$set.out" --spelling)"
+done
+
 # The user's words must win in their own sentences without spoiling the others. "as nouns": without their kinds
 for words in user-words user-kinds-words; do
   grep -v '^#' "$here/$words.tsv" > "$work/$words.tsv"
