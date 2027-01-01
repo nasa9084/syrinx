@@ -45,11 +45,11 @@ package struct Statistics {
     /// Compares the ways to write one reading coming after the same text
     final class Scorer {
         /// What each says, in units of cost (fitted to sentences that are not counted)
-        private static let gramWeight = Float(ProcessInfo.processInfo.environment["gramWeight"] ?? "") ?? 640
-        private static let nearWeight = Float(ProcessInfo.processInfo.environment["nearWeight"] ?? "") ?? 100
-        private static let averageWeight = Float(ProcessInfo.processInfo.environment["averageWeight"] ?? "") ?? 220
-        private static let farWeight = Float(ProcessInfo.processInfo.environment["farWeight"] ?? "") ?? 240
-        private static let contextWeight = Float(ProcessInfo.processInfo.environment["contextWeight"] ?? "") ?? 1_200
+        private static let gramWeight : Float = 640
+        private static let nearWeight : Float = 100
+        private static let averageWeight : Float = 220
+        private static let farWeight : Float = 240
+        private static let contextWeight : Float = 1_200
         /// How far apart two words may be
         private static let distance = 60
 
@@ -193,7 +193,10 @@ package struct Statistics {
                 var end = start + 1
                 if isKanji(units[start]) {
                     while end < units.count, isKanji(units[end]) { end += 1 }
-                    if end - start <= 2 { add(start..<end) } else { for index in start..<(end - 1) { add(index..<(index + 2)) } }
+                    if end - start == 1, start > 0, units[start - 1] == 0x30 {
+                        // 0本 is not a book
+                        add((start - 1)..<end)
+                    } else if end - start <= 2 { add(start..<end) } else { for index in start..<(end - 1) { add(index..<(index + 2)) } }
                 } else if isKatakana(units[start]) {
                     while end < units.count, isKatakana(units[end]) { end += 1 }
                     if end - start > 1 { add(start..<end) }

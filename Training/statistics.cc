@@ -1,120 +1,654 @@
-// How often characters follow each other, and words are near each other, in many sentences.
-// statistics <N> <T2,..,TN> <gain> <llr> <output> files...
-#include <cstdio>
-#include <cstdlib>
-#include <cstdint>
-#include <cstring>
-#include <cmath>
-#include <string>
-#include <vector>
-#include <thread>
-#include <fstream>
-#include <iostream>
-#include <sstream>
-#include <algorithm>
+// Counts how often characters follow each other, and words are near each other, in many sentences. Writes what
+// Sources/Syrinx/Statistics.swift reads.
+//
+//   g++ -O3 -march=native -o statistics Training/statistics.cc -lpthread
+//   statistics <output> <sentences for the characters> <sentences for the words>...
+//
+// The files have one sentence a line, as Training/sentences.py writes them. It takes about 14 GB of memory.
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+
+#include <algorithm>
 #include <chrono>
-using namespace std; typedef uint64_t u64;typedef uint32_t u32;typedef uint16_t u16;typedef uint8_t u8;typedef unsigned __int128 K;
-static int N;static const int BITS=getenv("BITS")?atoi(getenv("BITS")):25;static const int SB=33,NT=4;
-static u64 mix(u64 h){h^=h>>32;h*=0x9E3779B97F4A7C15ull;h^=h>>29;h*=0xBF58476D1CE4E5B9ull;h^=h>>32;return h;}
-static u64 hk(K k){return mix((u64)k*0x9E3779B97F4A7C15ull^mix((u64)(k>>64)+0x1234567));}
-struct __attribute__((packed)) E{K k;u32 c,n;}; // c count, S kept mass of children
-struct Tab{vector<E> t;vector<float> S,p,den;vector<uint8_t> o,keep;u64 m,n=0;void init(int b){t.assign(1ull<<b,E{});m=(1ull<<b)-1;}void more(){S.assign(m+1,0);den.assign(m+1,0);p.assign(m+1,0);o.assign(m+1,0);keep.assign(m+1,0);}
- E*at(K k,u64 h){u64 q=(h>>3)&m;while(t[q].c&&t[q].k!=k)q=(q+1)&m;return &t[q];}};
-static Tab tb[NT];
-struct R{u32 c;float a,*den;float*S;uint8_t*keep;explicit operator bool()const{return c;}};
-static int own(u16 c){return mix(c*77777ull+5)%NT;}
-static R find(K k){u64 h=hk(k);u64 hi=k>>64;int bits=hi?128-__builtin_clzll(hi):64-__builtin_clzll((u64)k);int n=(bits-1)/16;Tab&t=tb[own((u16)(k>>(16*(n-1))))];E*e=t.at(k,h);u64 i=e-&t.t[0];return {e->c,(float)e->n,&t.den[i],&t.S[i],&t.keep[i]};}
-struct F{const char*d;size_t n;};
-template<class G>void lines(const vector<F>&fs,int w,int nw,G g){vector<u16>x;for(auto&f:fs){const char*p=f.d+f.n/nw*w,*e=w==nw-1?f.d+f.n:f.d+f.n/nw*(w+1);if(w)while(p<e&&p[-1]!='\n')p++;while(p<e){const char*z=(const char*)memchr(p,'\n',f.d+f.n-p);if(!z)z=f.d+f.n;x.clear();x.push_back(1);
- while(p<z){unsigned char c=*p;int n=c<0x80?1:c<0xe0?2:c<0xf0?3:4;if(p+n>z)break;u32 v=n==1?c:c&(0xff>>(n+1));for(int i=1;i<n;i++)v=v<<6|(p[i]&0x3f);if(n<4)x.push_back(v);p+=n;}x.push_back(2);p=z+1;g(x);}}}
-static K key(const u16*p,int n){K k=n;for(int i=0;i<n;i++)k=k<<16|p[i];return k;} // order in the top
-static int ord(K k){int n=0;K q=k;while(q>>16){q>>=16;n++;}return n;}
-static K dropLast(K k,int n){return ((k>>(16*n))-1)<<(16*(n-1))|((k>>16)&((((K)1)<<(16*(n-1)))-1));}
-static K dropFirst(K k,int n){return ((K)(n-1))<<(16*(n-1))|(k&((((K)1)<<(16*(n-1)))-1));}
-static double KF=getenv("KF")?atof(getenv("KF")):1;static bool allkana(K k,int n){for(int i=0;i<n;i++,k>>=16){u32 c=(u16)k;if(c>=0x30a1&&c<=0x30fa||c>=0x4e00||c==0x3005)return false;}return true;}
-static double Dc(double a){return a<1.5?.6*a:a<2.5?1.05:1.4;}static double tot;
-static double P(K k,int n,bool kept){ // p of the last char given those before
- if(n==1){R e=find(k);return (e.a+.01)/(tot+100);}
- R h=find(dropLast(k,n));double q=P(dropFirst(k,n),n-1,kept);if(!h)return q;R e=find(k);double c=*h.den;if(c<=0)return q;double b=(c-*h.S)/c;if(b<1e-4)b=1e-4;return (e&&*e.keep?(e.a-Dc(e.a))/c:0)+b*q;}
-struct Topic{u64 h;int end;};
-static void dec(const char*p,const char*e,vector<u32>&o){while(p<e){unsigned char c=*p;int n=c<0x80?1:c<0xe0?2:c<0xf0?3:4;if(p+n>e)break;u32 v=n==1?c:c&(0xff>>(n+1));for(int i=1;i<n;i++)v=v<<6|(p[i]&0x3f);o.push_back(v);p+=n;}}
-static int cls(u32 c){if(c>=0x3041&&c<=0x309f)return 0;if(c>=0x30a1&&c<=0x30ff)return 1;if((c>=0x4e00&&c<=0x9fff)||c==0x3005)return 2;if((c>=48&&c<58)||(c>=65&&c<91)||(c>=97&&c<123))return 3;return 4;}
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
 
-static void topics(const vector<u32>&u,vector<Topic>&t){size_t i=0;while(i<u.size()){int k=cls(u[i]);size_t j=i+1;while(j<u.size()&&cls(u[j])==k)j++;
- auto H=[&](size_t a,size_t b){u64 h=1469598103934665603ull;for(size_t x=a;x<b;x++)h=(h^u[x])*1099511628211ull;return mix(h);};
- if(k==2){ if(j-i==1){u64 h=H(i,j); // verbs/adjectives: with the first kana of the ending
-     t.push_back({h,(int)j});}
-   else if(j-i==2)t.push_back({H(i,j),(int)j}); else for(size_t a=i;a+2<=j;a++)t.push_back({H(a,a+2),(int)a+2});}
- else if(k==1&&j-i>1)t.push_back({H(i,j),(int)j}); 
- i=j;}}
+using std::vector;
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using u128 = unsigned __int128;
 
-static u64 step(u64 h,u16 c){return mix(h*31+c+1);}
-// A map from keys to small values that takes 1.13 times (bits of the mark + bits of the value) a key: a binary fuse filter.
-// A key that is not in it is found by mistake once in 2^mark times
-static void fuse(FILE*out,vector<pair<u64,u32>>&e,int FB,int VB){u64 n=e.size();int B=FB+VB;u32 sl=1u<<min(18,(int)floor(log((double)n)/log(3.33)+2.25));double sf=max(1.125,.875+.25*log(1e6)/log((double)n));u64 cap=n*sf;u64 sc=(cap+sl-1)/sl;sc=sc>2?sc-2:1;u64 al=(sc+2)*sl;
- auto pos=[&](u64 h,u64*q){q[0]=(u64)(((unsigned __int128)h*(sc*sl))>>64);q[1]=(q[0]+sl)^((h>>18)&(sl-1));q[2]=(q[0]+2ull*sl)^(h&(sl-1));};
- vector<u8> cn;vector<u32> xr;vector<u32> st;vector<pair<u32,u8>> od;u64 seed=1;for(;;seed++){cn.assign(al,0);xr.assign(al,0);od.clear();st.clear();u64 q[3];for(u64 i=0;i<n;i++){pos(mix(e[i].first+seed),q);for(int j=0;j<3;j++){if(cn[q[j]]<250)cn[q[j]]++;xr[q[j]]^=i;}}
-  for(u64 i=0;i<al;i++)if(cn[i]==1)st.push_back(i);while(!st.empty()){u32 i=st.back();st.pop_back();if(cn[i]!=1)continue;u32 k=xr[i];pos(mix(e[k].first+seed),q);for(int j=0;j<3;j++){if(q[j]==i)od.push_back({k,(u8)j});cn[q[j]]--;xr[q[j]]^=k;if(cn[q[j]]==1)st.push_back(q[j]);}}
-  if(od.size()==n)break;fprintf(stderr,"again %lu of %lu\n",od.size(),n);if(seed>20){fprintf(stderr,"same key twice?\n");exit(1);}}
- vector<u32> a(al);for(u64 i=n;i--;){u32 k=od[i].first;u64 h=mix(e[k].first+seed),q[3];pos(h,q);u32 v=((u32)(h>>20)&((1u<<FB)-1))<<VB|e[k].second;for(int j=0;j<3;j++)if(j!=od[i].second)v^=a[q[j]];a[q[od[i].second]]=v;}
- vector<u8> o((al*B+7)/8+8);for(u64 i=0;i<al;i++){u64 b=i*B;u64 w;memcpy(&w,&o[b/8],8);w|=(u64)a[i]<<(b%8);memcpy(&o[b/8],&w,8);}while(o.size()%8)o.push_back(0);
- u64 hd[6]={seed,sl,sc,(u64)FB,(u64)VB,o.size()};fwrite(hd,8,6,out);fwrite(o.data(),1,o.size(),out);fprintf(stderr,"%lu keys, %zu bytes\n",n,o.size());}
-// Pairs of words that are near each other more or less often than by chance, and how much: log((seen + 1) / (expected + 1))
-static void near(FILE*out,const vector<F>&fs,double llr,int FB){const u64 PB=31,UB=26;u16*C=(u16*)mmap(0,2ull<<PB,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);madvise(C,2ull<<PB,MADV_HUGEPAGE);vector<u32>U(1<<UB);
- auto par=[&](auto f){vector<thread> t;for(int i=0;i<NT;i++)t.emplace_back(f,i);for(auto&x:t)x.join();};
- auto each=[&](int w,auto g){vector<u32>a,b,x;vector<Topic>t;lines(fs,w,NT,[&](const vector<u16>&y){a.swap(b);b.assign(y.begin()+1,y.end()-1);if(b.empty())return;x.clear();size_t k=a.size()>60?a.size()-60:0;x.insert(x.end(),a.begin()+k,a.end());x.push_back('\n');int cut=x.size();x.insert(x.end(),b.begin(),b.end());t.clear();topics(x,t);g(t,cut);});};
- auto pk=[](u64 a,u64 b){return mix(min(a,b)*31+max(a,b));};u64 N=0,A=0;
- par([&](int w){u64 n=0,l=0,R[64]={0};int r=0;each(w,[&](vector<Topic>&t,int cut){for(size_t i=0;i<t.size();i++)if(t[i].end>cut){__atomic_fetch_add(&U[t[i].h>>(64-UB)],1,__ATOMIC_RELAXED);n++;for(size_t j=0;j<i;j++)if(t[i].end-t[j].end<=60&&t[i].h!=t[j].h){l++;u64 g=pk(t[i].h,t[j].h)>>(64-PB);if(C[R[r]]<65535)C[R[r]]++;R[r]=g;__builtin_prefetch(C+g,1);r=(r+1)&63;}}});__atomic_fetch_add(&N,n,0);__atomic_fetch_add(&A,l,0);});
- double f=2.0*A/N/N;auto E=[&](u64 a,u64 b){return f*U[a>>(64-UB)]*(double)U[b>>(64-UB)];};
- // those that may matter, counted exactly. Each thread has its part
- struct Q{u64 k;float e;u32 c;};vector<vector<Q>> pt(NT);
- auto G=[](double c,double e){return c*log(c/e)-(c-e);};
- par([&](int w){auto&p=pt[w];p.assign(1<<23,Q{0,0,0});u64 m=p.size()-1,n=0;auto grow=[&]{vector<Q> o(p.size()*2,Q{0,0,0});m=o.size()-1;for(auto&q:p)if(q.k){u64 i=(q.k>>4)&m;while(o[i].k)i=(i+1)&m;o[i]=q;}p.swap(o);};
-  vector<u32>a,b,x;vector<Topic>t;lines(fs,0,1,[&](const vector<u16>&y){a.swap(b);b.assign(y.begin()+1,y.end()-1);if(b.empty())return;x.clear();size_t k=a.size()>60?a.size()-60:0;x.insert(x.end(),a.begin()+k,a.end());x.push_back('\n');int cut=x.size();x.insert(x.end(),b.begin(),b.end());t.clear();topics(x,t);
-   for(size_t i=0;i<t.size();i++)if(t[i].end>cut)for(size_t j=0;j<i;j++)if(t[i].end-t[j].end<=60&&t[i].h!=t[j].h){u64 h=pk(t[i].h,t[j].h);if((h&(NT-1))!=(u64)w)continue;double c=C[h>>(64-PB)];if(c<2)continue;double e=E(t[i].h,t[j].h);if(c>e&&G(c,e)<llr)continue;if(c<=e&&G(.3*c,e)<llr)continue;
-     u64 q=(h>>4)&m;while(p[q].k&&p[q].k!=h)q=(q+1)&m;if(!p[q].k){p[q]={h,(float)e,0};if(++n>m*2/3){grow();q=(h>>4)&m;while(p[q].k!=h)q=(q+1)&m;}}p[q].c++;}});});
- munmap(C,2ull<<PB);vector<pair<u64,u32>> e;u64 pos=0;const int VB=4;const double lo=-3,hi=7;/* 16 levels */for(auto&p:pt)for(auto&q:p)if(q.k&&G(q.c,q.e)>=llr){double z=log((q.c+1)/(q.e+1));if(fabs(z)<.3)continue;int v=max(0,min(15,(int)((z-lo)/(hi-lo)*16)));pos+=z>0;e.push_back({q.k,(u32)v});}
- fprintf(stderr,"%zu pairs, %lu of them more often\n",e.size(),pos);pt.clear();fuse(out,e,FB,VB);float cv[16];for(int i=0;i<16;i++)cv[i]=lo+(hi-lo)*(i+.5)/16;fwrite(cv,4,16,out);}
-int main(int a,char**v){auto t0=chrono::steady_clock::now();auto T=[&]{return chrono::duration<double>(chrono::steady_clock::now()-t0).count();};
- N=atoi(v[1]);vector<double> th(10,1),gs;{stringstream s(v[2]);string x;int i=2;while(getline(s,x,','))th[i++]=atof(x.c_str());}{stringstream s(v[3]);string x;while(getline(s,x,','))gs.push_back(atof(x.c_str()));}
- vector<F> fs,gs2;/* before --: for the characters, after it: for the words near each other */bool second=false;for(int i=6;i<a;i++){if(!strcmp(v[i],"--")){second=true;continue;}int f=open(v[i],O_RDONLY);struct stat s;fstat(f,&s);(second?gs2:fs).push_back({(const char*)mmap(0,s.st_size,PROT_READ,MAP_PRIVATE,f,0),(size_t)s.st_size});}if(!second)gs2=fs;
- auto par=[&](auto f){vector<thread> t;for(int i=0;i<NT;i++)t.emplace_back(f,i);for(auto&x:t)x.join();};
- const char*cache=getenv("CACHE");if(FILE*f=cache?fopen(cache,"rb"):0){fclose(f);par([&](int w){tb[w].init(BITS);FILE*f=fopen(cache,"rb");fseek(f,w*(sizeof(E)<<BITS),SEEK_SET);fread(tb[w].t.data(),sizeof(E),1ull<<BITS,f);fclose(f);});}else{
- uint8_t*sk=(uint8_t*)mmap(0,1ull<<SB,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);madvise(sk,1ull<<SB,MADV_HUGEPAGE);
- 
- par([&](int w){u64 R[64];int r=0;for(auto&x:R)x=0;lines(fs,w,NT,[&](const vector<u16>&x){for(size_t i=0;i<x.size();i++){K k=0;for(int n=1;n<=N&&i+n<=x.size();n++){k=k<<16|x[i+n-1];if(n<2)continue;u64 h=hk(k|((K)n<<(16*n)))>>(64-SB);u64 o=R[r];if(sk[o]<127)sk[o]++;R[r]=h;__builtin_prefetch(sk+h,1);r=(r+1)&63;}}});for(u64 o:R)if(sk[o]<127)sk[o]++;});
- fprintf(stderr,"sketch %.0fs\n",T());
- par([&](int w){tb[w].init(BITS);pair<K,u64> Q[64]={};int r=0;auto put=[&](const pair<K,u64>&o){E*e=tb[w].at(o.first,o.second);if(!e->c){if(++tb[w].n>tb[w].m*9/10){fprintf(stderr,"full\n");exit(1);}e->k=o.first;}e->c++;e->n+=(o.second>>1)&1;};lines(fs,0,1,[&](const vector<u16>&x){for(int ps=0;ps<2;ps++)for(size_t i=0;i<x.size();i++){if(own(x[i])!=w)continue;K k=0;for(int n=1;n<=N&&i+n<=x.size();n++){k=k<<16|x[i+n-1];K kk=k|((K)n<<(16*n));u64 h=hk(kk);if(!ps){if(n>1)__builtin_prefetch(sk+(h>>(64-SB)));if(n<N&&i>0){K g=((K)x[i-1]<<(16*n))|k;__builtin_prefetch(sk+(hk(g|((K)(n+1)<<(16*(n+1))))>>(64-SB)),1);}continue;}if(n>1&&(sk[h>>(64-SB)]&127)<min(127.,th[n]))break;bool nw=false;if(n<N&&i>0){K g=((K)x[i-1]<<(16*n))|k;u64 z=hk(g|((K)(n+1)<<(16*(n+1))))>>(64-SB);if(!(sk[z]&128)){sk[z]|=128;nw=true;}}else nw=true;auto o=Q[r];if(o.second)put(o);Q[r]={kk,(h|3)^(nw?0:2)};__builtin_prefetch(&tb[w].t[(h>>3)&tb[w].m],1);r=(r+1)&63;}}});for(auto&o:Q)if(o.second)put(o);});
- munmap(sk,1ull<<SB);fprintf(stderr,"count %.0fs\n",T());
- if(cache){FILE*f=fopen(cache,"wb");for(auto&t:tb)fwrite(t.t.data(),sizeof(E),t.t.size(),f);fclose(f);}}
- vector<u64> cn(10);tot=0;for(auto&t:tb){t.more();for(u64 i=0;i<=t.m;i++)if(u32 c=t.t[i].c){int n=ord(t.t[i].k);t.o[i]=n;t.keep[i]=n==1||c>=th[n];if(n==1)tot+=t.t[i].n;cn[n]+=t.keep[i];}}
- for(int n=1;n<=N;n++)fprintf(stderr,"%d:%lu ",n,cn[n]);
- auto addf=[](float*f,float x){u32 a,b;float o;do{memcpy(&a,f,4);memcpy(&o,&a,4);o+=x;memcpy(&b,&o,4);}while(!__atomic_compare_exchange_n((u32*)f,&a,b,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED));};
- par([&](int w){auto&t=tb[w];for(u64 i=0;i<=t.m;i++)if(t.t[i].c)t.den[i]=.9f*t.t[i].c;});
- par([&](int w){auto&t=tb[w];for(u64 i=0;i<=t.m;i++)if(t.t[i].c&&t.o[i]>1){R h=find(dropLast(t.t[i].k,t.o[i]));if(h)addf(h.den,t.t[i].n-.9f*t.t[i].c);}});
- auto sums=[&]{par([&](int w){fill(tb[w].S.begin(),tb[w].S.end(),0.f);});par([&](int w){auto&t=tb[w];for(u64 i=0;i<=t.m;i++)if(t.keep[i]&&t.o[i]>1){R h=find(dropLast(t.t[i].k,t.o[i]));if(h){addf(h.S,t.t[i].n-Dc(t.t[i].n));}}});};
- sums();fprintf(stderr,"sums %.0fs\n",T());
- par([&](int w){auto&t=tb[w];for(u64 i=0;i<=t.m;i++)if(t.keep[i]&&t.o[i]>1){K k=t.t[i].k;int n=t.o[i];double p=P(k,n,true),q=P(dropFirst(k,n),n-1,true);R h=find(dropLast(k,n));double b=h?max(1e-4,(*h.den-*h.S)/(double)*h.den):1;t.p[i]=(allkana(k,n)?KF:1)*t.t[i].c*fabs(log(p/max(b*q,1e-12)));}});
- fprintf(stderr,"gains %.0fs\n",T());
+// What is kept. More of it takes more room and makes better conversions (see README.md)
+constexpr int kOrder = 6;                                         // characters in a row
+constexpr int kLeastCount[kOrder + 1] = {0, 1, 1, 3, 4, 5, 6};    // a sequence of n characters is seen this often
+constexpr double kLeastGain = 13;                                 // and it changes what the shorter one says by this much
+constexpr double kKanaGain = 0.2;                                 // Kana are as they were typed. What follows them seldom matters
+constexpr double kLeastSurprise = 12;                             // log likelihood ratio of a pair of words against chance
+constexpr int kDistance = 60;                                     // characters between two words that are near
 
- double gain=gs[0],llr=atof(v[4]);
- for(auto&t:tb)for(u64 i=0;i<=t.m;i++)if(t.t[i].c){int n=t.o[i];t.keep[i]=n==1||(t.t[i].c>=th[n]&&t.p[i]>=gain);}
- sums();
- struct Ent{u64 h;float p,b;};vector<vector<Ent>> parts(NT);
- par([&](int w){auto&t=tb[w];for(u64 i=0;i<=t.m;i++)if(t.t[i].c&&(t.keep[i]||t.S[i]>0)){K k=t.t[i].k;int n=t.o[i];u64 h=0;K q=k;for(int j=0;j<n;j++,q>>=16)h=step(h,(u16)q);
-   float b=t.S[i]>0?(float)log10(max(1e-4,(t.den[i]-t.S[i])/(double)t.den[i])):0;parts[w].push_back({h,(float)log10(P(k,n,true)),b});}});
- for(auto&t:tb){t=Tab{};}
- FILE*out=fopen(v[5],"wb");u32 magic=0x53544154,ver=1;fwrite(&magic,4,1,out);fwrite(&ver,4,1,out);
- int QB=getenv("QB")?atoi(getenv("QB")):10,FB=getenv("FB")?atoi(getenv("FB")):12;
- // codes: without what follows, p alone; else p and b
- int ps=QB==10?128:64,pc=QB==10?56:24,bc=QB==10?16:8;vector<float> cp(1<<QB),cb(1<<QB);
- const double P0=-6.5,B0=QB==10?-2.4:-2.0;
- for(int i=0;i<ps;i++)cp[i]=P0*(1-(i+.5)/ps);for(int i=0;i<pc;i++)for(int j=0;j<bc;j++){cp[ps+i*bc+j]=P0*(1-(i+.5)/pc);cb[ps+i*bc+j]=B0*(1-(j+.5)/bc);}
- {vector<pair<u64,u32>> e;for(auto&p:parts)for(auto&x:p){auto q=[](double v,double lo,int n){int i=(int)((1-v/lo)*n);return max(0,min(n-1,i));};u32 code=x.b==0?q(x.p,P0,ps):ps+q(x.p,P0,pc)*bc+q(x.b,B0,bc);e.push_back({x.h,code});}
-  parts.clear();parts.shrink_to_fit();fuse(out,e,FB,QB);}
- fwrite(cp.data(),4,cp.size(),out);fwrite(cb.data(),4,cb.size(),out);fprintf(stderr,"n-grams written %.0fs\n",T());
- near(out,gs2,llr,getenv("NB")?atoi(getenv("NB")):10);fprintf(stderr,"%ld bytes %.0fs\n",ftell(out),T());fclose(out);
+constexpr int kThreads = 4;
+constexpr int kTableBits = 25;   // of each thread
+constexpr int kSketchBits = 33;  // rough counts, to leave out what is rare before counting
+
+static u64 mix(u64 hash) {
+  hash ^= hash >> 32;
+  hash *= 0x9E3779B97F4A7C15ull;
+  hash ^= hash >> 29;
+  hash *= 0xBF58476D1CE4E5B9ull;
+  hash ^= hash >> 32;
+  return hash;
+}
+
+template <class Body>
+static void parallel(Body body) {
+  vector<std::thread> threads;
+  for (int i = 0; i < kThreads; i++) threads.emplace_back(body, i);
+  for (auto& thread : threads) thread.join();
+}
+
+static void log(const char* text) {
+  static const auto start = std::chrono::steady_clock::now();
+  fprintf(stderr, "%4.0fs %s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), text);
+}
+
+template <class T>
+static T* zeros(u64 count) {
+  void* memory = mmap(nullptr, count * sizeof(T), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (memory == MAP_FAILED) {
+    perror("mmap");
+    exit(1);
+  }
+  madvise(memory, count * sizeof(T), MADV_HUGEPAGE);
+  return static_cast<T*>(memory);
+}
+
+// MARK: - Reading
+
+struct File {
+  const char* data;
+  size_t size;
+
+  explicit File(const char* path) {
+    int descriptor = open(path, O_RDONLY);
+    struct stat status;
+    if (descriptor < 0 || fstat(descriptor, &status) < 0) {
+      perror(path);
+      exit(1);
+    }
+    size = status.st_size;
+    data = static_cast<const char*>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, descriptor, 0));
+  }
+};
+
+// Calls `body` with the characters of each line in one of `parts` parts of the files. Leaves out those beyond 16 bits
+template <class Body>
+static void forEachLine(const vector<File>& files, int part, int parts, Body body) {
+  vector<u16> line;
+  for (const File& file : files) {
+    const char* fileEnd = file.data + file.size;
+    const char* next = file.data + file.size / parts * part;
+    const char* end = part == parts - 1 ? fileEnd : file.data + file.size / parts * (part + 1);
+    if (part > 0) {
+      while (next < end && next[-1] != '\n') next++;
+    }
+    while (next < end) {
+      const char* lineEnd = static_cast<const char*>(memchr(next, '\n', fileEnd - next));
+      if (!lineEnd) lineEnd = fileEnd;
+      line.clear();
+      while (next < lineEnd) {
+        u8 first = *next;
+        int length = first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+        if (next + length > lineEnd) break;
+        u32 value = length == 1 ? first : first & (0xFF >> (length + 1));
+        for (int i = 1; i < length; i++) value = value << 6 | (next[i] & 0x3F);
+        if (length < 4) line.push_back(value);
+        next += length;
+      }
+      next = lineEnd + 1;
+      body(line);
+    }
+  }
+}
+
+// MARK: - A map from hashes to small numbers
+
+// A binary fuse filter (Graf and Lemire, 2022) that also holds a value for each key. A slot has `markBits` of the key's hash
+// and the value, and takes 1.13 slots a key. A key that is not in it seems to be once in 2^markBits times
+static void writeFuseMap(FILE* output, const vector<std::pair<u64, u32>>& entries, int markBits, int valueBits) {
+  u64 count = entries.size();
+  int slotBits = markBits + valueBits;
+  u32 segment = 1u << std::min(18, (int)floor(::log((double)count) / ::log(3.33) + 2.25));
+  double factor = std::max(1.125, 0.875 + 0.25 * ::log(1e6) / ::log((double)count));
+  u64 segments = (u64(count * factor) + segment - 1) / segment;
+  segments = segments > 2 ? segments - 2 : 1;
+  u64 slots = (segments + 2) * segment;
+  auto place = [&](u64 hash, u64* places) {
+    places[0] = u128(hash) * (segments * segment) >> 64;
+    places[1] = (places[0] + segment) ^ (hash >> 18 & (segment - 1));
+    places[2] = (places[0] + 2ull * segment) ^ (hash & (segment - 1));
+  };
+
+  // Take away the keys that are alone in a slot, one after another
+  struct Taken {
+    u32 entry;
+    u8 place;
+  };
+  vector<Taken> taken;
+  u64 seed = 1;
+  for (;; seed++) {
+    if (seed > 20) {
+      fprintf(stderr, "two keys have the same hash\n");
+      exit(1);
+    }
+    vector<u8> counts(slots);
+    vector<u32> sums(slots), alone;
+    taken.clear();
+    u64 places[3];
+    for (u64 i = 0; i < count; i++) {
+      place(mix(entries[i].first + seed), places);
+      for (u64 slot : places) {
+        if (counts[slot] < 250) counts[slot]++;
+        sums[slot] ^= i;
+      }
+    }
+    for (u64 slot = 0; slot < slots; slot++) {
+      if (counts[slot] == 1) alone.push_back(slot);
+    }
+    while (!alone.empty()) {
+      u32 slot = alone.back();
+      alone.pop_back();
+      if (counts[slot] != 1) continue;
+      u32 entry = sums[slot];
+      place(mix(entries[entry].first + seed), places);
+      for (int i = 0; i < 3; i++) {
+        if (places[i] == slot) taken.push_back({entry, u8(i)});
+        counts[places[i]]--;
+        sums[places[i]] ^= entry;
+        if (counts[places[i]] == 1) alone.push_back(places[i]);
+      }
+    }
+    if (taken.size() == count) break;
+  }
+
+  // Then fill those slots in the opposite order
+  vector<u32> values(slots);
+  for (u64 i = count; i--;) {
+    u64 places[3], hash = mix(entries[taken[i].entry].first + seed);
+    place(hash, places);
+    u32 value = (u32(hash >> 20) & ((1u << markBits) - 1)) << valueBits | entries[taken[i].entry].second;
+    for (int j = 0; j < 3; j++) {
+      if (j != taken[i].place) value ^= values[places[j]];
+    }
+    values[places[taken[i].place]] = value;
+  }
+  vector<u8> bytes(((slots * slotBits + 7) / 8 + 8 + 7) / 8 * 8);
+  for (u64 i = 0; i < slots; i++) {
+    u64 bit = i * slotBits, word;
+    memcpy(&word, &bytes[bit / 8], 8);
+    word |= u64(values[i]) << (bit % 8);
+    memcpy(&bytes[bit / 8], &word, 8);
+  }
+  u64 header[6] = {seed, segment, segments, u64(markBits), u64(valueBits), bytes.size()};
+  fwrite(header, 8, 6, output);
+  fwrite(bytes.data(), 1, bytes.size(), output);
+  fprintf(stderr, "      %lu keys, %zu bytes\n", count, bytes.size());
+}
+
+// MARK: - Characters
+
+// A sequence of characters, the last in the lowest bits, with its length above them
+using Sequence = u128;
+constexpr u16 kStart = 1, kEnd = 2;  // of a sentence
+
+static Sequence sequence(u128 characters, int length) { return u128(length) << (16 * length) | characters; }
+static u128 characters(Sequence sequence, int length) { return sequence & ((u128(1) << (16 * length)) - 1); }
+static Sequence withoutLast(Sequence s, int length) { return sequence(characters(s, length) >> 16, length - 1); }
+static Sequence withoutFirst(Sequence s, int length) { return sequence(characters(s, length - 1), length - 1); }
+static u64 hash(Sequence s) { return mix(u64(s) * 0x9E3779B97F4A7C15ull ^ mix(u64(s >> 64) + 0x1234567)); }
+static int lengthOf(Sequence s) {
+  int length = 0;
+  while (s >> 16) {
+    s >>= 16;
+    length++;
+  }
+  return length;
+}
+static bool isKana(Sequence s, int length) {
+  for (int i = 0; i < length; i++, s >>= 16) {
+    u32 character = u16(s);
+    if ((character >= 0x30A1 && character <= 0x30FA) || character >= 0x4E00 || character == 0x3005) return false;
+  }
+  return true;
+}
+
+// Kneser-Ney smoothing: what is counted is how many different characters come before a sequence. Each thread has the
+// sequences with some first characters
+struct __attribute__((packed)) Entry {
+  Sequence key;
+  u32 count;    // how often it is seen
+  u32 befores;  // how many characters come before it. Or how often it is seen, for the longest and at the start of a sentence
+};
+struct Table {
+  vector<Entry> entries;
+  vector<float> total;  // of the counts of what follows
+  vector<float> kept;   // of those, what goes to the sequences that are kept
+  vector<float> gain;
+  vector<u8> length, isKept;
+  u64 used = 0;
+  static constexpr u64 mask = (1ull << kTableBits) - 1;
+
+  u64 find(Sequence key, u64 hash) const {
+    u64 i = hash >> 3 & mask;
+    while (entries[i].count && entries[i].key != key) i = (i + 1) & mask;
+    return i;
+  }
+};
+static Table tables[kThreads];
+static double allCharacters;
+
+static int owner(u16 first) { return mix(first * 77777ull + 5) % kThreads; }
+
+struct Place {
+  Table* table;
+  u64 index;
+  bool exists() const { return table->entries[index].count; }
+  double befores() const { return table->entries[index].befores; }
+};
+static Place find(Sequence key, int length) {
+  Table& table = tables[owner(u16(key >> (16 * (length - 1))))];
+  return {&table, table.find(key, hash(key))};
+}
+
+static double discount(double count) { return count < 1.5 ? 0.6 * count : count < 2.5 ? 1.05 : 1.4; }
+static double leftover(const Place& place) {
+  double total = place.table->total[place.index];
+  return std::max(1e-4, (total - place.table->kept[place.index]) / total);
+}
+
+// How likely the last character is after the others, knowing only the sequences that are kept
+static double probability(Sequence key, int length) {
+  Place place = find(key, length);
+  if (length == 1) return ((place.exists() ? place.befores() : 0) + 0.01) / (allCharacters + 100);
+  Place before = find(withoutLast(key, length), length - 1);
+  double shorter = probability(withoutFirst(key, length), length - 1);
+  if (!before.exists()) return shorter;
+  double total = before.table->total[before.index];
+  if (total <= 0) return shorter;
+  bool isKept = place.exists() && place.table->isKept[place.index];
+  return (isKept ? (place.befores() - discount(place.befores())) / total : 0) + leftover(before) * shorter;
+}
+
+static void addTo(float* sum, float value) {
+  u32 old, next;
+  float number;
+  do {
+    memcpy(&old, sum, 4);
+    memcpy(&number, &old, 4);
+    number += value;
+    memcpy(&next, &number, 4);
+  } while (!__atomic_compare_exchange_n(reinterpret_cast<u32*>(sum), &old, next, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+}
+
+template <class Body>
+static void forEachEntry(Body body) {
+  parallel([&](int thread) {
+    Table& table = tables[thread];
+    for (u64 i = 0; i <= Table::mask; i++) {
+      if (table.entries[i].count) body(thread, table, i);
+    }
+  });
+}
+
+static void countSequences(const vector<File>& files) {
+  auto withEnds = [](const vector<u16>& line, vector<u16>& result) {
+    result.assign(1, kStart);
+    result.insert(result.end(), line.begin(), line.end());
+    result.push_back(kEnd);
+  };
+
+  u8* sketch = zeros<u8>(1ull << kSketchBits);
+  parallel([&](int thread) {
+    u64 waiting[64] = {};
+    int next = 0;
+    vector<u16> text;
+    auto count = [&](u64 place) {
+      if (sketch[place] < 127) sketch[place]++;
+    };
+    forEachLine(files, thread, kThreads, [&](const vector<u16>& line) {
+      withEnds(line, text);
+      for (size_t i = 0; i < text.size(); i++) {
+        u128 characters = text[i];
+        for (int n = 2; n <= kOrder && i + n <= text.size(); n++) {
+          characters = characters << 16 | text[i + n - 1];
+          u64 place = hash(sequence(characters, n)) >> (64 - kSketchBits);
+          count(waiting[next]);
+          waiting[next] = place;
+          __builtin_prefetch(sketch + place, 1);
+          next = (next + 1) & 63;
+        }
+      }
+    });
+    for (u64 place : waiting) count(place);
+  });
+  log("counted roughly");
+
+  // The top bit in the sketch: seen with this character before it
+  parallel([&](int thread) {
+    Table& table = tables[thread];
+    table.entries.assign(Table::mask + 1, Entry{});
+    struct Waiting {
+      Sequence key;
+      u64 hash;
+      bool isNew;
+    };
+    Waiting waiting[64] = {};
+    int next = 0;
+    auto count = [&](const Waiting& item) {
+      if (!item.key) return;
+      Entry& entry = table.entries[table.find(item.key, item.hash)];
+      if (!entry.count) {
+        if (++table.used > Table::mask * 9 / 10) {
+          fprintf(stderr, "too many sequences\n");
+          exit(1);
+        }
+        entry.key = item.key;
+      }
+      entry.count++;
+      entry.befores += item.isNew;
+    };
+    vector<u16> text;
+    forEachLine(files, 0, 1, [&](const vector<u16>& line) {
+      withEnds(line, text);
+      for (bool isReady : {false, true}) {
+        for (size_t i = 0; i < text.size(); i++) {
+          if (owner(text[i]) != thread) continue;
+          u128 characters = 0;
+          for (int n = 1; n <= kOrder && i + n <= text.size(); n++) {
+            characters = characters << 16 | text[i + n - 1];
+            Sequence key = sequence(characters, n);
+            u64 keyHash = hash(key);
+            bool hasBefore = n < kOrder && i > 0;
+            u64 withBefore = hasBefore ? hash(sequence(u128(text[i - 1]) << (16 * n) | characters, n + 1)) >> (64 - kSketchBits) : 0;
+            if (!isReady) {
+              __builtin_prefetch(sketch + (keyHash >> (64 - kSketchBits)));
+              if (hasBefore) __builtin_prefetch(sketch + withBefore, 1);
+              continue;
+            }
+            if (n > 1 && (sketch[keyHash >> (64 - kSketchBits)] & 127) < kLeastCount[n]) break;
+            bool isNew = !hasBefore;
+            if (hasBefore && !(sketch[withBefore] & 128)) {
+              sketch[withBefore] |= 128;
+              isNew = true;
+            }
+            count(waiting[next]);
+            waiting[next] = {key, keyHash, isNew};
+            __builtin_prefetch(&table.entries[keyHash >> 3 & Table::mask], 1);
+            next = (next + 1) & 63;
+          }
+        }
+      }
+    });
+    for (const Waiting& item : waiting) count(item);
+  });
+  munmap(sketch, 1ull << kSketchBits);
+  log("counted");
+}
+
+// `kept` of every sequence
+static void sumKept() {
+  parallel([&](int thread) { std::fill(tables[thread].kept.begin(), tables[thread].kept.end(), 0.f); });
+  forEachEntry([](int, Table& table, u64 i) {
+    if (!table.isKept[i] || table.length[i] < 2) return;
+    Place before = find(withoutLast(table.entries[i].key, table.length[i]), table.length[i] - 1);
+    if (before.exists()) addTo(&before.table->kept[before.index], table.entries[i].befores - discount(table.entries[i].befores));
+  });
+}
+
+static void writeSequences(FILE* output, const vector<File>& files) {
+  countSequences(files);
+  for (Table& table : tables) {
+    for (auto* values : {&table.total, &table.kept, &table.gain}) values->assign(Table::mask + 1, 0);
+    table.length.assign(Table::mask + 1, 0);
+    table.isKept.assign(Table::mask + 1, 0);
+    for (u64 i = 0; i <= Table::mask; i++) {
+      const Entry& entry = table.entries[i];
+      if (!entry.count) continue;
+      int length = table.length[i] = lengthOf(entry.key);
+      table.isKept[i] = length == 1 || entry.count >= u32(kLeastCount[length]);
+      if (length == 1) allCharacters += entry.befores;
+      // What is too rare to be in the table counts too, or a rare one would look certain after others as rare
+      table.total[i] = 0.9f * entry.count;
+    }
+  }
+  forEachEntry([](int, Table& table, u64 i) {
+    if (table.length[i] < 2) return;
+    Place before = find(withoutLast(table.entries[i].key, table.length[i]), table.length[i] - 1);
+    if (before.exists()) addTo(&before.table->total[before.index], table.entries[i].befores - 0.9f * table.entries[i].count);
+  });
+
+  // Leave out the sequences that say much the same as shorter ones
+  sumKept();
+  forEachEntry([](int, Table& table, u64 i) {
+    int length = table.length[i];
+    if (!table.isKept[i] || length < 2) return;
+    Sequence key = table.entries[i].key;
+    Place before = find(withoutLast(key, length), length - 1);
+    double without = (before.exists() ? leftover(before) : 1) * probability(withoutFirst(key, length), length - 1);
+    table.gain[i] = (isKana(key, length) ? kKanaGain : 1) * table.entries[i].count * fabs(::log(probability(key, length) / std::max(without, 1e-12)));
+  });
+  forEachEntry([](int, Table& table, u64 i) {
+    table.isKept[i] = table.length[i] == 1 || (table.isKept[i] && table.gain[i] >= kLeastGain);
+  });
+  sumKept();
+  log("chose the sequences");
+
+  // 8 bits for each: log10 of how likely the last character is, and of what is left for those not seen after the sequence.
+  // The first codes are for the sequences that nothing longer begins with
+  constexpr int kAlone = 64, kLikelihoods = 24, kLeftovers = 8, kBits = 8, kMarkBits = 12;
+  constexpr double kLeastLikelihood = -6.5, kLeastLeftover = -2;
+  auto code = [](double value, double least, int count) { return std::clamp(int((1 - value / least) * count), 0, count - 1); };
+  vector<vector<std::pair<u64, u32>>> parts(kThreads);
+  forEachEntry([&](int thread, Table& table, u64 i) {
+    if (!table.isKept[i] && table.kept[i] <= 0) return;
+    Sequence key = table.entries[i].key;
+    u64 keyHash = 0;
+    for (int j = 0; j < table.length[i]; j++) keyHash = mix(keyHash * 31 + u16(key >> (16 * j)) + 1);
+    double likelihood = log10(probability(key, table.length[i]));
+    u32 value = table.kept[i] > 0 ? kAlone + code(likelihood, kLeastLikelihood, kLikelihoods) * kLeftovers +
+                                        code(log10(leftover({&table, i})), kLeastLeftover, kLeftovers)
+                                  : code(likelihood, kLeastLikelihood, kAlone);
+    parts[thread].push_back({keyHash, value});
+  });
+  for (Table& table : tables) table = Table{};
+  vector<std::pair<u64, u32>> entries;
+  for (auto& part : parts) {
+    entries.insert(entries.end(), part.begin(), part.end());
+    vector<std::pair<u64, u32>>().swap(part);
+  }
+  writeFuseMap(output, entries, kMarkBits, kBits);
+  float likelihoods[1 << kBits] = {}, leftovers[1 << kBits] = {};
+  for (int i = 0; i < kAlone; i++) likelihoods[i] = kLeastLikelihood * (1 - (i + 0.5) / kAlone);
+  for (int i = 0; i < kLikelihoods * kLeftovers; i++) {
+    likelihoods[kAlone + i] = kLeastLikelihood * (1 - (i / kLeftovers + 0.5) / kLikelihoods);
+    leftovers[kAlone + i] = kLeastLeftover * (1 - (i % kLeftovers + 0.5) / kLeftovers);
+  }
+  fwrite(likelihoods, 4, 1 << kBits, output);
+  fwrite(leftovers, 4, 1 << kBits, output);
+  log("wrote the sequences");
+}
+
+// MARK: - Words
+
+// A word that says what a sentence is about, as in Statistics.swift: two kanji in a row, a kanji alone, or a word in katakana
+struct Topic {
+  u64 hash;
+  int end;
+};
+
+static void findTopics(const vector<u16>& text, vector<Topic>& topics) {
+  enum Kind { other, katakana, kanji };
+  auto kind = [&](size_t i) {
+    u16 character = text[i];
+    return character >= 0x30A1 && character <= 0x30FF ? katakana : (character >= 0x4E00 && character <= 0x9FFF) || character == 0x3005 ? kanji : other;
+  };
+  auto add = [&](size_t start, size_t end) {
+    u64 hash = 1469598103934665603ull;
+    for (size_t i = start; i < end; i++) hash = (hash ^ text[i]) * 1099511628211ull;
+    topics.push_back({mix(hash), int(end)});
+  };
+  topics.clear();
+  for (size_t start = 0, end; start < text.size(); start = end) {
+    end = start + 1;
+    while (end < text.size() && kind(end) == kind(start)) end++;
+    if (kind(start) == katakana && end - start > 1) add(start, end);
+    if (kind(start) != kanji) continue;
+    if (end - start == 1) {
+      // 0本 is not a book
+      add(start > 0 && text[start - 1] == '0' ? start - 1 : start, end);
+    } else {
+      for (size_t i = start; i + 2 <= end; i++) add(i, i + 2);
+    }
+  }
+}
+
+// Calls `body` with each pair of words that are near each other, in one sentence or with one of them in the sentence before,
+// and with each word
+template <class Each, class Pair>
+static void forEachPair(const vector<File>& files, int part, int parts, Each each, Pair pair) {
+  vector<u16> before, text;
+  vector<Topic> topics;
+  forEachLine(files, part, parts, [&](const vector<u16>& line) {
+    if (line.empty()) return;
+    text.assign(before.end() - std::min<size_t>(before.size(), kDistance), before.end());
+    text.push_back('\n');
+    int start = text.size();
+    text.insert(text.end(), line.begin(), line.end());
+    before = line;
+    findTopics(text, topics);
+    for (size_t i = 0; i < topics.size(); i++) {
+      if (topics[i].end <= start) continue;
+      each(topics[i].hash);
+      for (size_t j = 0; j < i; j++) {
+        if (topics[i].end - topics[j].end <= kDistance && topics[i].hash != topics[j].hash) pair(topics[i].hash, topics[j].hash);
+      }
+    }
+  });
+}
+
+static void writePairs(FILE* output, const vector<File>& files) {
+  constexpr int kPairBits = 31, kWordBits = 26;
+  auto key = [](u64 one, u64 other) { return mix(std::min(one, other) * 31 + std::max(one, other)); };
+  u16* rough = zeros<u16>(1ull << kPairBits);
+  vector<u32> words(1 << kWordBits);
+  u64 wordCount = 0, pairCount = 0;
+  parallel([&](int thread) {
+    u64 ownWords = 0, ownPairs = 0, waiting[64] = {};
+    int next = 0;
+    auto each = [&](u64 word) {
+      __atomic_fetch_add(&words[word >> (64 - kWordBits)], 1, __ATOMIC_RELAXED);
+      ownWords++;
+    };
+    forEachPair(files, thread, kThreads, each, [&](u64 one, u64 other) {
+      ownPairs++;
+      if (rough[waiting[next]] < 65535) rough[waiting[next]]++;
+      waiting[next] = key(one, other) >> (64 - kPairBits);
+      __builtin_prefetch(rough + waiting[next], 1);
+      next = (next + 1) & 63;
+    });
+    __atomic_fetch_add(&wordCount, ownWords, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&pairCount, ownPairs, __ATOMIC_RELAXED);
+  });
+  log("counted the words roughly");
+
+  // Count again, exactly, those that may be seen more or less often than by chance
+  const double chance = 2.0 * pairCount / wordCount / wordCount;
+  auto surprise = [](double seen, double expected) { return seen * ::log(seen / expected) - (seen - expected); };
+  struct Pair {
+    u64 key;
+    float expected;
+    u32 count;
+  };
+  vector<vector<Pair>> parts(kThreads);
+  parallel([&](int thread) {
+    vector<Pair>& pairs = parts[thread];
+    pairs.assign(1 << 23, Pair{});
+    u64 used = 0;
+    auto find = [](const vector<Pair>& pairs, u64 key) {
+      u64 mask = pairs.size() - 1, i = key >> 4 & mask;
+      while (pairs[i].key && pairs[i].key != key) i = (i + 1) & mask;
+      return i;
+    };
+    forEachPair(files, 0, 1, [](u64) {}, [&](u64 one, u64 other) {
+      u64 pairKey = key(one, other);
+      if (int(pairKey % kThreads) != thread) return;
+      double seen = rough[pairKey >> (64 - kPairBits)];
+      if (seen < 2) return;
+      double expected = chance * words[one >> (64 - kWordBits)] * words[other >> (64 - kWordBits)];
+      // The rough count may be too high
+      if (surprise(seen > expected ? seen : 0.3 * seen, expected) < kLeastSurprise) return;
+      u64 i = find(pairs, pairKey);
+      if (!pairs[i].key) {
+        if (++used > pairs.size() * 2 / 3) {
+          vector<Pair> larger(pairs.size() * 2);
+          for (const Pair& pair : pairs) {
+            if (pair.key) larger[find(larger, pair.key)] = pair;
+          }
+          pairs.swap(larger);
+          i = find(pairs, pairKey);
+        }
+        pairs[i] = {pairKey, float(expected), 0};
+      }
+      pairs[i].count++;
+    });
+  });
+  munmap(rough, 2ull << kPairBits);
+  log("counted the words");
+
+  // 4 bits for each: how much more often than by chance, as a logarithm
+  constexpr int kBits = 4, kMarkBits = 10;
+  constexpr double kLeast = -3, kMost = 7;
+  vector<std::pair<u64, u32>> entries;
+  for (const auto& pairs : parts) {
+    for (const Pair& pair : pairs) {
+      if (!pair.key || surprise(pair.count, pair.expected) < kLeastSurprise) continue;
+      double affinity = ::log((pair.count + 1) / (pair.expected + 1));
+      if (fabs(affinity) < 0.3) continue;
+      entries.push_back({pair.key, u32(std::clamp(int((affinity - kLeast) / (kMost - kLeast) * (1 << kBits)), 0, (1 << kBits) - 1))});
+    }
+  }
+  vector<vector<Pair>>().swap(parts);
+  writeFuseMap(output, entries, kMarkBits, kBits);
+  float affinities[1 << kBits];
+  for (int i = 0; i < 1 << kBits; i++) affinities[i] = kLeast + (kMost - kLeast) * (i + 0.5) / (1 << kBits);
+  fwrite(affinities, 4, 1 << kBits, output);
+  log("wrote the words");
+}
+
+int main(int count, char** arguments) {
+  if (count < 4) {
+    fprintf(stderr, "usage: statistics <output> <sentences for the characters> <sentences for the words>...\n");
+    return 64;
+  }
+  FILE* output = fopen(arguments[1], "wb");
+  if (!output) {
+    perror(arguments[1]);
+    return 1;
+  }
+  const u32 header[2] = {0x53544154, 1};
+  fwrite(header, 4, 2, output);
+  log("start");
+  writeSequences(output, {File(arguments[2])});
+  vector<File> files;
+  for (int i = 3; i < count; i++) files.emplace_back(arguments[i]);
+  writePairs(output, files);
+  return fclose(output) == 0 ? 0 : 1;
 }

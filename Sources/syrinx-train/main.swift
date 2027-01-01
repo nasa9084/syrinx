@@ -9,17 +9,16 @@ import SyrinxDictionaryCompiler
 // For each line, the converter's cheapest candidates are what could be written, and the line says which is right. The weights of
 // the features (WordPairs) are fitted to make the right one the likeliest (logistic regression over the candidates, on top of
 // the dictionary's own costs). L1 regularization leaves most of them at 0.
-func setting(_ name: String, _ value: Double) -> Double { ProcessInfo.processInfo.environment[name].flatMap(Double.init) ?? value }
-let candidateLimit = Int(setting("CANDIDATES", 20))
+let candidateLimit = 20
 /// A difference of this much in cost makes a candidate e times likelier
-let costScale = Float(setting("SCALE", 500))
+let costScale: Float = 500
 /// Candidates this much dearer than the best and the right one hardly change anything
 let farCost: Int32 = 5_000
-let regularization = Float(setting("L1", 0.01))
-let learningRate = Float(setting("RATE", 0.1))
-let rounds = Int(setting("ROUNDS", 3))
+let regularization: Float = 0.01
+let learningRate: Float = 0.1
+let rounds = 3
 /// Features rarer than this say little
-let minimumCount = UInt8(setting("COUNT", 4))
+let minimumCount: UInt8 = 4
 
 guard CommandLine.arguments.count >= 4 else {
     FileHandle.standardError.write(Data("usage: syrinx-train <dictionary> <output> <file>...\n".utf8))

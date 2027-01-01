@@ -56,12 +56,6 @@ if mode == "--time" {
     while let line = readLine() {
         if mode == "--phrases" {
             print(converter.phrases(for: line).map(\.text).joined(separator: "|"))
-        } else if mode == "--slips" {
-            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            print(converter.slips(fields[0], after: fields.count > 1 ? fields[1] : "").map { "\($0.reading)\t\($0.kind)\t\($0.cost)" }.joined(separator: "\t"))
-        } else if mode == "--costs" {
-            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            print(converter.scored(fields[0], after: fields.count > 1 ? fields[1] : "", limit: 60).map { "\($0.text)\t\($0.cost)" }.joined(separator: "\t"))
         } else if mode == "--keys" {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             print(converter.candidates(forKeys: fields[0], after: fields.count > 1 ? fields[1] : "").map(\.text).joined(separator: "\t"))

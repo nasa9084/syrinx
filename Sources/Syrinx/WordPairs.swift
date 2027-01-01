@@ -1,5 +1,3 @@
-import Foundation
-
 /// Which words go together, learned from sentences (Training/README.md): 雪 with 降る, not with 振る.
 ///
 /// Works on the text alone. It is cut into runs: a run of kanji or of katakana and the hiragana after it, which hold the
@@ -16,7 +14,7 @@ package struct WordPairs {
     /// How much of the text before counts as around the reading
     package static let contextLength = 60
     /// The cost a weight of 1 stands for
-    package static let unit = Int32(ProcessInfo.processInfo.environment["UNIT"] ?? "") ?? 25
+    package static let unit: Int32 = 25
 
     /// `starts` for some ascending keys
     package static func starts(of keys: [UInt32]) -> [UInt32] {
@@ -223,10 +221,10 @@ extension Lattice {
     }
 
     /// Paths with a word this much dearer than the cheapest may still win with the words that go together
-    private static let farFromCheapest = Int32(ProcessInfo.processInfo.environment["FAR"] ?? "") ?? 5_000
-    private static let firstPaths = Int(ProcessInfo.processInfo.environment["FIRST"] ?? "") ?? 20
-    private static let rounds = Int(ProcessInfo.processInfo.environment["ROUNDS"] ?? "") ?? 2
-    private static let triedChanges = Int(ProcessInfo.processInfo.environment["TRY"] ?? "") ?? 60
+    private static let farFromCheapest: Int32 = 3_500
+    private static let firstPaths = 10
+    private static let triedChanges = 40
+    private static let rounds = 2
 
     /// The ways to write the reading, put in order with the words that go together and those written before.
     ///
