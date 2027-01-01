@@ -16,7 +16,8 @@ work="$(cd "$work" && pwd)"
 cd "$here/.."
 swift build -c release
 bin="$(swift build -c release --show-bin-path)"
-"$bin/syrinx-dictc" "$work/mozc/src/data" "$work/mozc.syrinxdict" "$here/../Training/pairs.bin"
+"$here/../Training/fetch-statistics.sh" "$work/sentences.statistics"
+"$bin/syrinx-dictc" "$work/mozc/src/data" "$work/mozc.syrinxdict" "$here/../Training/pairs.bin" "$work/sentences.statistics"
 python3 "$here/prepare.py" ajimee "$work/ajimee/JWTD_v2/v1/evaluation_items.json" > "$work/ajimee.tsv"
 [ -e "$work/venv" ] || { python3 -m venv "$work/venv"; "$work/venv/bin/pip" install -q sudachipy==0.7.0 sudachidict_core==20261015; }
 for set in everyday homophones tatoeba rohan; do grep -v '^#' "$here/$set.tsv" > "$work/$set.tsv"; done
@@ -26,7 +27,7 @@ for set in everyday homophones tatoeba rohan ajimee; do
   echo "$set: $(cut -f1 "$work/$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" --time)"
 done
 
-# These have the text before, as in the keyboard. Without an AI, "context" is about a coin toss: it is there to measure one
+# These have the text before, as in the keyboard
 for set in easy normal hard posts context; do
   grep -v '^#' "$here/imebench-$set.tsv" > "$work/imebench-$set.tsv"
   cut -f1,3 "$work/imebench-$set.tsv" | "$bin/syrinx-convert" "$work/mozc.syrinxdict" > "$work/imebench-$set.out"

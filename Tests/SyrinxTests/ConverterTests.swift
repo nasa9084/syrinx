@@ -6,7 +6,7 @@ import Testing
 
 /// A small made-up dictionary: 1 is a noun, 2 a particle, 3 a verb
 private func makeDictionary(
-    pairs: [(key: UInt32, weight: Int8)] = [], nouns: [(reading: String, surface: String, cost: Int)] = []
+    pairs: [(key: UInt32, weight: Int8)] = [], nouns: [(reading: String, surface: String, cost: Int)] = [], statistics: Data = Data()
 ) throws -> ConversionDictionary {
     let count = 4
     var connection = [Int16](repeating: 1000, count: count * count)
@@ -36,6 +36,7 @@ private func makeDictionary(
     builder.symbols = [("、", "、", false), ("、", "，", false), ("はし", "◇", false), ("!", "‼", false), ("を", "𛂜", true)]
     builder.startPenalties[2] = 3000
     builder.wordPairs = pairs
+    builder.statistics = statistics
     builder.isPhraseBoundary = { right, left in right == 2 && left != 2 }
 
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -98,6 +99,126 @@ struct ConverterTests {
         #expect(endings("橋") == [1])
         #expect(endings("橋を。") == [])
         #expect(endings("") == [])
+    }
+
+    /// What Training/statistics.cc would write for these
+    private func statistics(grams: [(text: String, likelihood: Float)], pairs: [(one: String, other: String)]) -> Data {
+        var file = Data()
+        func append(_ value: some FixedWidthInteger) { withUnsafeBytes(of: value.littleEndian) { file.append(contentsOf: $0) } }
+        func append(_ values: [Float]) { for value in values { append(value.bitPattern) } }
+        /// A binary fuse filter with room enough for each key to have a slot of its own
+        func append(_ entries: [(key: UInt64, value: UInt32)], valueBits: UInt64) {
+            let (segment, markBits): (UInt64, UInt64) = (1 << 12, 12)
+            var slots = [UInt32](repeating: 0, count: Int(3 * segment))
+            for (key, value) in entries {
+                let hash = Statistics.mix(key &+ 1)
+                let first = Int(hash.multipliedFullWidth(by: segment).high)
+                #expect(slots[first] == 0)
+                slots[first] = (UInt32(truncatingIfNeeded: hash >> 20) & (1 << markBits - 1)) << valueBits | value
+            }
+            var bytes = [UInt8](repeating: 0, count: slots.count * Int(markBits + valueBits) / 8 + 8)
+            for (index, slot) in slots.enumerated() {
+                for bit in 0..<Int(markBits + valueBits) where slot >> bit & 1 == 1 {
+                    let position = index * Int(markBits + valueBits) + bit
+                    bytes[position / 8] |= 1 << (position % 8)
+                }
+            }
+            for value in [1, segment, 1, markBits, valueBits, UInt64(bytes.count)] { append(value) }
+            file.append(contentsOf: bytes)
+        }
+        append(UInt32(0x5354_4154))
+        append(UInt32(1))
+        append(grams.enumerated().map { index, gram in
+            (gram.text.utf16.reversed().reduce(UInt64(0)) { Statistics.mix($0 &* 31 &+ UInt64($1) &+ 1) }, UInt32(index))
+        }, valueBits: 8)
+        append(grams.map(\.likelihood) + [Float](repeating: 0, count: 256 - grams.count))
+        append([Float](repeating: 0, count: 256))
+        func hash(_ word: String) -> UInt64 {
+            Statistics.mix(word.utf16.reduce(1_469_598_103_934_665_603) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 })
+        }
+        append(pairs.map { pair in
+            let (one, other) = (hash(pair.one), hash(pair.other))
+            return (Statistics.mix(min(one, other) &* 31 &+ max(one, other)), 1)
+        }, valueBits: 4)
+        append([0, 5] + [Float](repeating: 0, count: 14))
+        return file
+    }
+
+    @Test func choosesWhatIsSeenOften() throws {
+        let statistics = statistics(grams: [("端", -1), ("橋", -3), ("箸", -3), ("端を", -0.5)], pairs: [])
+        let converter = Converter(dictionary: try makeDictionary(statistics: statistics))
+        #expect(converter.candidates(for: "はしをわたる").first?.text == "端を渡る")
+    }
+
+    @Test func choosesWhatGoesWithWordsNearIt() throws {
+        let converter = Converter(dictionary: try makeDictionary(statistics: statistics(grams: [], pairs: [("料理", "箸"), ("0本", "箸")])))
+        #expect(converter.candidates(for: "はしを").first?.text == "橋を")
+        #expect(converter.candidates(for: "はしを", after: "料理ができたから、").first?.text == "箸を")
+        #expect(converter.candidates(for: "はしを", after: "あと2本、").first?.text == "箸を")
+        #expect(converter.candidates(for: "はしを", after: "あの本の").first?.text == "橋を")
+    }
+
+    @Test func takesWordsOfTheUserThatAreInNoStatistics() throws {
+        let grams: [(String, Float)] = [("橋", -1), ("を", -1), ("渡", -2), ("る", -1)]
+        let converter = Converter(dictionary: try makeDictionary(statistics: statistics(grams: grams, pairs: [])))
+        #expect(converter.candidates(for: "はしをわたる").first?.text == "橋を渡る")
+        converter.userWords = [UserWord(reading: "はし", text: "葉詩")]
+        // Not thousands of times less likely than the others
+        #expect(converter.candidates(for: "はしをわたる").contains { $0.text == "葉詩を渡る" })
+    }
+
+    @Test func refusesBrokenStatistics() throws {
+        var broken = statistics(grams: [("橋", -1)], pairs: [])
+        broken.removeLast(100)
+        #expect(throws: (any Error).self) { try makeDictionary(statistics: broken) }
+    }
+
+    @Test func choosesSeveralWordsOfALongReading() throws {
+        // The cheapest paths do not have all three of them changed
+        let weights = features(of: "箸を渡る", not: "橋を渡る").filter { weight in !features(of: "箸", not: "橋").contains { $0.key == weight.key } }
+        let converter = Converter(dictionary: try makeDictionary(pairs: weights.sorted { $0.key < $1.key }))
+        #expect(converter.candidates(for: "はしをわたるはしをわたるはしをわたる").first?.text == "箸を渡る箸を渡る箸を渡る")
+    }
+
+    @Test func takesNumbersForTheSame() {
+        func changed(_ text: String) -> String { String(decoding: WordPairs.withoutNumbers(Array(text.utf16)), as: UTF16.self) }
+        #expect(changed("2.5と1,000と12:30") == "0と0と0")
+        #expect(changed("三十分で二本、30分で2本") == "0分で0本、0分で0本")
+        #expect(changed("一番の一部、唯一、二重") == "一番の一部、唯一、二重")
+    }
+
+    // MARK: - Keys
+
+    @Test func readsTheKeysOfARomajiKeyboard() {
+        func kana(_ keys: String) -> String { String(decoding: RomajiKeys.convert(Array(keys.utf8)).kana, as: UTF16.self) }
+        #expect(kana("gakkouniittekimasu") == "がっこうにいってきます")
+        #expect(kana("konnnichiha,annaihonya.") == "こんにちは、あんあいほにゃ。")
+        #expect(kana("matcha-thi-xtu") == "まっちゃーてぃーっ")
+        #expect(RomajiKeys.convert(Array("hashwo".utf8)).isWhole == false)
+    }
+
+    @Test(arguments: [
+        ("hashiwowataru", "橋を渡る", Candidate.Kind.conversion), ("hasihwowataru", "橋を渡る", .correction), ("hashiwowatatu", "橋を渡る", .correction),
+        ("hashiwowaaru", "橋を渡る", .correction), ("hashhiwowataru", "橋を渡る", .correction),
+    ])
+    func correctsOneSlip(keys: String, text: String, kind: Candidate.Kind) {
+        let best = Converter(dictionary: dictionary).candidates(forKeys: keys).first
+        #expect(best?.text == text)
+        #expect(best?.kind == kind)
+    }
+
+    @Test func knowsTheCostOfAnotherReadingWithoutConvertingIt() {
+        func lattice(_ reading: String) -> Lattice {
+            var lattice = Lattice(dictionary: dictionary, context: [])
+            lattice.setReading(Array(reading.utf16))
+            return lattice
+        }
+        let typed = lattice("はしをわたるがっこうは")
+        var costs = TailCosts(of: typed)
+        var other = typed
+        for reading in ["はしをわたるがっこは", "はをわたるがっこうは", "ははしをわたるがっこうは", "はしをわたるがっこうを"] {
+            #expect(costs.leastCost(of: Array(reading.utf16), in: &other) == lattice(reading).paths(limit: 1)[0].cost)
+        }
     }
 
     @Test func readsTheWordPairsItWrote() throws {
@@ -434,7 +555,11 @@ struct ConverterTests {
         #expect(phrase("さんぶんのいち") == ["3分の1", "三分の一"])
         for reading in ["にさん", "しごと", "じゅう", "にじゅうごじ", "てんご", "ぶんのいち", "いちじゅうさん"] { #expect(phrase(reading) == nil) }
         // Other words too, so they are only offered, and not used in sentences
-        for reading in ["くじ", "さんてんご", "じゅっぷん"] { #expect(SpelledPhrase(Array(reading.utf16)[...])?.cost == nil) }
+        for reading in ["くじ", "じゅっぷん"] { #expect(SpelledPhrase(Array(reading.utf16)[...])?.cost == nil) }
+        // 3点後 or 3.5, as the words around it say
+        #expect(SpelledPhrase(Array("さんてんご".utf16)[...])!.cost! > SpelledPhrase.certainCost)
+        #expect(phrase("さんまるに") == ["302", "三〇二"])
+        #expect(phrase("ぜろさんいちにさんよん") == ["031234", "〇三一二三四"])
 
         let converter = Converter(dictionary: dictionary)
         #expect(converter.candidates(for: "くじさんじゅっぷん").prefix(2).map(\.text) == ["9時30分", "九時三十分"])
@@ -497,6 +622,8 @@ struct ConverterTests {
         #expect(digits("百円") == "100円")
         #expect(digits("四時に") == "4時に")
         #expect(digits("十%") == "10%")
+        #expect(digits("卵を十個買って十キロ走った") == "卵を10個買って10キロ走った")
+        #expect(digits("三階の二百五号室") == "3階の205号室")
         for text in ["五十嵐", "八百屋", "数十人", "一人", "十分", "二三日", "第三十回", "今日", "一時", "千曲川", "百人一首"] { #expect(digits(text) == nil) }
         func prefersDigits(_ text: String) -> Bool { Rewrites.prefersDigits(Array(text.utf16)) }
         for text in ["二十五日", "二十万円", "六十キロ"] { #expect(prefersDigits(text)) }

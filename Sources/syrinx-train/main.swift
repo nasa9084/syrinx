@@ -2,83 +2,82 @@ import Foundation
 import Syrinx
 import SyrinxDictionaryCompiler
 
-// Learns which words go together from sentences: syrinx-train <dictionary> <output> [--from <weights>] <file>... [--homophones <file>...]
-// Each line of the files is the text before, a reading and how it is written, separated by tabs.
+// Learns which words go together from sentences: syrinx-train <dictionary> <output> <file>...
+// Each line of the files is the text before, a reading and how it is written, separated by tabs. A file name can have *3 at its
+// end to count each line three times.
 //
-// For each line, the converter's best candidates are what could be written, and the line says which is right. The weights of the
-// features (WordPairs) are fitted to make the right one the likeliest (logistic regression over the candidates, on top of the
-// dictionary's own costs). L1 regularization leaves most of them at 0.
-//
-// The files after --homophones only teach which word is meant, not how people like to write it or how common it is: there are
-// many more sentences of films and of Wikipedia than of what people type.
-//
-// --from <weights> starts with the weights of an earlier run, and only changes them where the files ask for it: for a few examples
-// more. Training on everything again also changes, by chance, how many other words are written.
+// For each line, the converter's cheapest candidates are what could be written, and the line says which is right. The weights of
+// the features (WordPairs) are fitted to make the right one the likeliest (logistic regression over the candidates, on top of
+// the dictionary's own costs). L1 regularization leaves most of them at 0.
 let candidateLimit = 20
 /// A difference of this much in cost makes a candidate e times likelier
 let costScale: Float = 500
+/// Candidates this much dearer than the best and the right one hardly change anything
+let farCost: Int32 = 5_000
 let regularization: Float = 0.01
 let learningRate: Float = 0.1
-let rounds = 4
+let rounds = 3
 /// Features rarer than this say little
-let minimumCount = 5
+let minimumCount: UInt8 = 4
 
 guard CommandLine.arguments.count >= 4 else {
-    FileHandle.standardError.write(Data("usage: syrinx-train <dictionary> <output> [--from <weights>] <file>... [--homophones <file>...]\n".utf8))
+    FileHandle.standardError.write(Data("usage: syrinx-train <dictionary> <output> <file>...\n".utf8))
     exit(64)
 }
 let dictionary = try ConversionDictionary(contentsOf: URL(filePath: CommandLine.arguments[1]))
 let threads = ProcessInfo.processInfo.activeProcessorCount
-func log(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+let start = ContinuousClock.now
+func log(_ text: String) { FileHandle.standardError.write(Data("\((ContinuousClock.now - start).components.seconds)s \(text)\n".utf8)) }
 
-/// The kanji and katakana of a text
-func wordCharacters(_ text: [UInt16]) -> Set<UInt16> {
-    Set(text.filter { (0x4E00...0x9FFF).contains($0) || (0x30A1...0x30FA).contains($0) })
-}
-
-/// Lines with their candidates. Candidate i has the features features[starts[i]..<starts[i + 1]], and line j the candidates
-/// lines[j]..<lines[j + 1]
+/// Lines with their candidates. Candidate i is text[texts[i]..<texts[i + 1]], and line j has the candidates lines[j]..<lines[j + 1].
+/// The text before comes first among the texts of a line
 struct Examples {
-    var features: [UInt32] = []
-    var starts: [Int] = [0]
+    var text: [UInt16] = []
+    var texts: [Int] = [0]
     var scores: [Float] = []
     var lines: [Int] = [0]
-    /// Which candidate of the line is right
-    var answers: [Int] = []
-    var read = 0
+    /// Which candidate of the line is right, and how many times it counts
+    var answers: [UInt8] = []
+    var times: [Float] = []
 
-    mutating func add(_ line: Substring, homophones: Bool) {
+    mutating func append(_ new: [UInt16], score: Float) {
+        text += new
+        texts.append(text.count)
+        scores.append(score)
+    }
+
+    mutating func add(_ line: Substring, times count: Float) {
         let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         guard fields.count >= 3 else { return }
-        read += 1
         var candidates = dictionary.unrankedTexts(for: fields[1], after: fields[0], limit: candidateLimit)
-        let text = Array(fields[2].utf16)
-        if homophones {
-            // One that only has more or less of it in kana is the same words
-            let characters = wordCharacters(text)
-            candidates.removeAll {
-                guard $0.text != text else { return false }
-                let others = wordCharacters($0.text)
-                return others.isSubset(of: characters) || characters.isSubset(of: others)
-            }
-        }
-        guard candidates.count > 1, let answer = candidates.firstIndex(where: { $0.text == text }) else { return }
-        let context = Array(fields[0].utf16)
-        let all = candidates.map { candidate in
-            var keys: [UInt32] = []
-            WordPairs.forEachFeature(of: candidate.text, after: context, onlyPairs: homophones) { keys.append($0) }
-            return keys
-        }
-        // What every candidate has tells nothing
-        var common = Set(all[0])
-        for keys in all { common.formIntersection(keys) }
-        for (keys, candidate) in zip(all, candidates) {
-            features += keys.filter { !common.contains($0) }
-            starts.append(features.count)
-            scores.append(Float(candidates[0].cost - candidate.cost) / costScale)
-        }
+        let right = WordPairs.withoutNumbers(Array(fields[2].utf16))
+        guard candidates.count > 1, let index = candidates.firstIndex(where: { WordPairs.withoutNumbers($0.text) == right }) else { return }
+        // The same but for how a number is written
+        let answer = candidates[index]
+        candidates.removeAll { $0.text != answer.text && WordPairs.withoutNumbers($0.text) == right }
+        let farthest = max(answer.cost, candidates[0].cost) + farCost
+        candidates.removeAll { $0.text != answer.text && $0.cost > farthest }
+        guard candidates.count > 1 else { return }
+        append(WordPairs.withoutNumbers(Array(fields[0].utf16.suffix(WordPairs.contextLength))), score: 0)
+        for candidate in candidates { append(candidate.text, score: Float(candidates[0].cost - candidate.cost) / costScale) }
         lines.append(scores.count)
-        answers.append(answer)
+        answers.append(UInt8(candidates.firstIndex { $0.text == answer.text }!))
+        times.append(count)
+    }
+
+    /// The features of each candidate that not all of them have
+    func features(ofLine line: Int, _ found: inout [[UInt32]]) {
+        let first = lines[line]
+        let count = lines[line + 1] - first - 1
+        let context = Array(text[texts[first]..<texts[first + 1]])
+        while found.count < count { found.append([]) }
+        for index in 0..<count {
+            found[index].removeAll(keepingCapacity: true)
+            WordPairs.forEachFeature(of: Array(text[texts[first + 1 + index]..<texts[first + 2 + index]]), after: context) { found[index].append($0) }
+        }
+        var common = Set(found[0])
+        for index in 1..<count where !common.isEmpty { common.formIntersection(found[index]) }
+        if !common.isEmpty { for index in 0..<count { found[index].removeAll(where: common.contains) } }
     }
 }
 
@@ -87,116 +86,114 @@ final class Box<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
-var paths = Array(CommandLine.arguments[3...])
-var earlier: [UInt32: Int8] = [:]
-if let index = paths.firstIndex(of: "--from"), index + 1 < paths.count {
-    let pairs = try WordPairFile.read(Data(contentsOf: URL(filePath: paths[index + 1])))
-    earlier = Dictionary(uniqueKeysWithValues: pairs.map { ($0.key, $0.weight) })
-    paths.removeSubrange(index...(index + 1))
-}
-var inputs: [Substring] = []
-var plainCount: Int?
-for path in paths {
-    if path == "--homophones" {
-        plainCount = inputs.count
-        continue
+nonisolated(unsafe) let parts = UnsafeMutablePointer<Examples>.allocate(capacity: threads)
+parts.initialize(repeating: Examples(), count: threads)
+var lineCount = 0
+for argument in CommandLine.arguments[3...] {
+    let pieces = argument.split(separator: "*")
+    let times = pieces.count > 1 ? Float(pieces[1])! : 1
+    let input = try String(contentsOf: URL(filePath: String(pieces[0])), encoding: .utf8).split(separator: "\n")
+    lineCount += input.count
+    DispatchQueue.concurrentPerform(iterations: threads) { thread in
+        for index in stride(from: thread, to: input.count, by: threads) { parts[thread].add(input[index], times: times) }
     }
-    inputs += try String(contentsOf: URL(filePath: path), encoding: .utf8).split(separator: "\n")
+    log("\(pieces[0]): \(input.count) lines, \((0..<threads).reduce(0) { $0 + parts[$1].answers.count }) examples so far")
 }
-// Every thread gets some of each file, in the same order each time
-let input = inputs
-let homophones = (plainCount ?? inputs.count)..<inputs.count
-let parts = Box([Examples](repeating: Examples(), count: threads))
-let lock = NSLock()
-DispatchQueue.concurrentPerform(iterations: threads) { thread in
-    var examples = Examples()
-    for index in stride(from: thread, to: input.count, by: threads) {
-        examples.add(input[index], homophones: homophones.contains(index))
-    }
-    lock.withLock { parts.value[thread] = examples }
-}
-let count = parts.value.reduce(0) { $0 + $1.answers.count }
-log("\(input.count) lines, \(count) with the answer among the candidates")
+let count = (0..<threads).reduce(0) { $0 + parts[$1].answers.count }
 
-// Number the features that are common enough
-var counts: [UInt32: Int] = [:]
-for part in parts.value {
-    for (line, answer) in part.answers.enumerated() {
-        for candidate in Set([part.lines[line], part.lines[line] + answer]) {
-            for feature in part.features[part.starts[candidate]..<part.starts[candidate + 1]] { counts[feature, default: 0] += 1 }
+// Number the features that are common enough, counting those of the right candidates and of the likeliest others
+nonisolated(unsafe) let counts = UnsafeMutablePointer<UInt8>.allocate(capacity: 1 << 32)
+counts.initialize(repeating: 0, count: 1 << 32)
+DispatchQueue.concurrentPerform(iterations: threads) { thread in
+    var found: [[UInt32]] = []
+    for line in parts[thread].answers.indices {
+        parts[thread].features(ofLine: line, &found)
+        let answer = Int(parts[thread].answers[line])
+        for candidate in answer == 0 ? [0, 1] : [0, answer] {
+            for feature in found[candidate] where counts[Int(feature)] < 250 { counts[Int(feature)] += 1 }
         }
     }
 }
-let keys = Set(counts.filter { $0.value >= minimumCount }.keys).union(earlier.keys).sorted()
-let numbers = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($0.element, UInt32($0.offset)) })
-for thread in 0..<threads {
-    var part = parts.value[thread]
-    parts.value[thread] = Examples()
-    for index in part.features.indices { part.features[index] = numbers[part.features[index]] ?? .max }
-    parts.value[thread] = part
+/// For each 64 keys, which are numbered, and the number of the first
+nonisolated(unsafe) let used = UnsafeMutablePointer<UInt64>.allocate(capacity: 1 << 26)
+nonisolated(unsafe) let firsts = UnsafeMutablePointer<UInt32>.allocate(capacity: 1 << 26)
+var keyCount = 0
+for block in 0..<(1 << 26) {
+    var bits: UInt64 = 0
+    for bit in 0..<64 where counts[block << 6 + bit] >= minimumCount { bits |= 1 << UInt64(bit) }
+    (used + block).initialize(to: bits)
+    (firsts + block).initialize(to: UInt32(keyCount))
+    keyCount += bits.nonzeroBitCount
 }
-log("\(keys.count) features")
+counts.deallocate()
+@Sendable func number(of key: UInt32) -> Int? {
+    let bit = UInt64(1) << UInt64(key & 63)
+    let bits = used[Int(key >> 6)]
+    return bits & bit == 0 ? nil : Int(firsts[Int(key >> 6)]) + (bits & (bit - 1)).nonzeroBitCount
+}
+log("\(keyCount) features")
 
 // The threads change the same weights without waiting for each other. They seldom touch the same one
-nonisolated(unsafe) let weights = UnsafeMutablePointer<Float>.allocate(capacity: keys.count)
-/// Regularization pulls the weights towards these
-nonisolated(unsafe) let origins = UnsafeMutablePointer<Float>.allocate(capacity: keys.count)
-nonisolated(unsafe) let squares = UnsafeMutablePointer<Float>.allocate(capacity: keys.count)
-for (index, key) in keys.enumerated() {
-    (origins + index).initialize(to: Float(earlier[key] ?? 0) * Float(WordPairs.unit) / costScale)
-    (weights + index).initialize(to: origins[index])
-}
-squares.initialize(repeating: 0.01, count: keys.count)
+nonisolated(unsafe) let weights = UnsafeMutablePointer<Float>.allocate(capacity: keyCount)
+nonisolated(unsafe) let squares = UnsafeMutablePointer<Float>.allocate(capacity: keyCount)
+weights.initialize(repeating: 0, count: keyCount)
+squares.initialize(repeating: 0.01, count: keyCount)
+let lock = NSLock()
 for round in 1...rounds {
     let right = Box(0)
     DispatchQueue.concurrentPerform(iterations: threads) { thread in
-        let part = parts.value[thread]
         var found = 0
+        var features: [[UInt32]] = []
+        var numbers: [[Int]] = []
         var scores: [Float] = []
         // Neighbouring lines are alike: go through them in another order
-        let size = part.answers.count
-        var step = 7919
+        let size = parts[thread].answers.count
+        var step = 1_000_003
         while size % step == 0 { step += 2 }
         for index in 0..<size {
             let line = index * step % size
-            let candidates = part.lines[line]..<part.lines[line + 1]
+            parts[thread].features(ofLine: line, &features)
+            let first = parts[thread].lines[line] + 1
+            let count = parts[thread].lines[line + 1] - first
+            let answer = Int(parts[thread].answers[line])
+            let times = parts[thread].times[line]
             scores.removeAll(keepingCapacity: true)
-            for candidate in candidates {
-                var score = part.scores[candidate]
-                for feature in part.features[part.starts[candidate]..<part.starts[candidate + 1]] where feature != .max {
-                    score += weights[Int(feature)]
-                }
-                scores.append(score)
+            numbers.removeAll(keepingCapacity: true)
+            for candidate in 0..<count {
+                let own = features[candidate].compactMap { number(of: $0) }
+                scores.append(own.reduce(parts[thread].scores[first + candidate]) { $0 + weights[$1] })
+                numbers.append(own)
             }
             let highest = scores.max()!
-            if scores[part.answers[line]] == highest { found += 1 }
+            if scores[answer] == highest { found += 1 }
             var sum: Float = 0
             for index in scores.indices {
                 scores[index] = exp(scores[index] - highest)
                 sum += scores[index]
             }
-            for (index, candidate) in candidates.enumerated() {
-                let gradient = scores[index] / sum - (index == part.answers[line] ? 1 : 0)
-                guard abs(gradient) > 1e-4 else { continue }
-                for feature in part.features[part.starts[candidate]..<part.starts[candidate + 1]] where feature != .max {
-                    let feature = Int(feature)
+            for candidate in 0..<count {
+                let gradient = (scores[candidate] / sum - (candidate == answer ? 1 : 0)) * times
+                guard abs(gradient) > 1e-3 else { continue }
+                for feature in numbers[candidate] {
                     squares[feature] += gradient * gradient
                     let rate = learningRate / squares[feature].squareRoot()
                     let weight = weights[feature] - rate * gradient
-                    let origin = origins[feature]
-                    weights[feature] =
-                        weight > origin ? max(origin, weight - rate * regularization) : min(origin, weight + rate * regularization)
+                    weights[feature] = weight > 0 ? max(0, weight - rate * regularization) : min(0, weight + rate * regularization)
                 }
             }
         }
         lock.withLock { right.value += found }
     }
-    log("round \(round): \(right.value * 1000 / count) of 1000 right")
+    log("round \(round): \(right.value * 10000 / count) of 10000 right")
 }
 
-let pairs: [(key: UInt32, weight: Int8)] = keys.enumerated().compactMap { index, key in
-    let weight = (weights[index] * costScale / Float(WordPairs.unit)).rounded()
-    return weight == 0 ? nil : (key, Int8(max(-127, min(127, weight))))
+var pairs: [(key: UInt32, weight: Int8)] = []
+for block in 0..<(1 << 26) where used[block] != 0 {
+    for bit in 0..<UInt32(64) where used[block] & (1 << UInt64(bit)) != 0 {
+        let key = UInt32(block) << 6 | bit
+        let weight = (weights[number(of: key)!] * costScale / Float(WordPairs.unit)).rounded()
+        if weight != 0 { pairs.append((key, Int8(max(-127, min(127, weight))))) }
+    }
 }
 try WordPairFile.write(pairs).write(to: URL(filePath: CommandLine.arguments[2]))
 log("\(pairs.count) weights")

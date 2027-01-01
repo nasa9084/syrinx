@@ -206,7 +206,7 @@ enum Rewrites {
     private static let kanjiUnits: [UInt16: Int] = Dictionary(uniqueKeysWithValues: zip("十百千".utf16, [10, 100, 1000]))
     private static let largeUnits = Array("万億兆".utf16)
     /// What a number can count. Not the 嵐 of 五十嵐 or the 屋 of 八百屋
-    private static let counters = Set("年月日時分秒人円回個歳才度番本枚冊台階件名点号週泊杯匹頭歩羽曲行位通社校代種問周".utf16)
+    private static let counters = UnitSet("年月日時分秒人円回個歳才度番本枚冊台階件名点号週泊杯匹頭歩羽曲行位通社校代種問周便軒畳章着".utf16)
 
     static func inKanji(_ number: Int) -> [UInt16] {
         guard number < 10_000 else { return inKanji(number / 10_000) + Array("万".utf16) + (number % 10_000 > 0 ? inKanji(number % 10_000) : []) }
@@ -251,7 +251,7 @@ enum Rewrites {
         guard !namesWithNumbers.contains(where: text.contains) else { return false }
         return text.indices.contains { index in
             index >= 2 && isKanjiNumber(text[index - 1]) && isKanjiNumber(text[index - 2])
-                && (isCounter(text[index]) || largeUnits.contains(text[index]) || (0x30A1...0x30FA).contains(text[index]))
+                && (isCounter(text[index]) || largeUnits.contains(text[index]) || isKatakana(text[index]))
         }
     }
 
@@ -261,10 +261,18 @@ enum Rewrites {
     private static func isAmount(_ number: UInt16, before rest: ArraySlice<UInt16>) -> Bool {
         guard let counter = rest.first else { return false }
         let after = rest.dropFirst().first
+        let isTenOrHundred = number == kanjiTen || number == kanjiHundred
+        // 十個買う, 百円玉, and 十キロ
+        if isTenOrHundred, plainCounters.contains(counter) || isKatakana(counter) { return true }
         guard after.map({ !(0x4E00...0x9FFF).contains($0) || aroundCounters.contains($0) || $0 == half }) ?? true else { return false }
         if kanjiUnits[number] != nil { return isCounter(counter) && counter != minute || counter == 0xFF05 || counter == 0x25 }
-        return counter == hour && number != kanjiDigits[1]
+        return (counter == hour || plainCounters.contains(counter)) && number != kanjiDigits[1]
     }
+
+    private static let (kanjiTen, kanjiHundred) = (UInt16(0x5341), UInt16(0x767E))
+    /// Those that are not in other words with a number before them
+    private static let plainCounters = UnitSet("個枚冊台円回匹杯歳階".utf16)
+    private static func isKatakana(_ unit: UInt16) -> Bool { (0x30A1...0x30FA).contains(unit) }
 
     private static let (hour, minute, half) = (UInt16(0x6642), UInt16(0x5206), UInt16(0x534A))
     /// What follows a counter: 三日前, 三日後, 三日間, 三日目

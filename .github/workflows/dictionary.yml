@@ -8,7 +8,9 @@ on:
     branches: [main]
     paths:
       - "MOZC_COMMIT"
+      - "STATISTICS"
       - "Training/pairs.bin"
+      - "Sources/Syrinx/Statistics.swift"
       - "Sources/Syrinx/WordPairs.swift"
       - "Sources/Syrinx/DictionaryFormat.swift"
       - "Sources/Syrinx/KanaCode.swift"
@@ -39,12 +41,15 @@ jobs:
         run: |
           mkdir mozc out
           curl -fsSL --retry 3 "https://codeload.github.com/google/mozc/tar.gz/$(cat MOZC_COMMIT)" | tar xz -C mozc --strip-components 1
-          swift run -c release syrinx-dictc mozc/src/data out/mozc.syrinxdict Training/pairs.bin
+          Training/fetch-statistics.sh sentences.statistics
+          swift run -c release syrinx-dictc mozc/src/data out/mozc.syrinxdict Training/pairs.bin sentences.statistics
           {
             echo "mozc.syrinxdict is built from the data of Mozc (https://github.com/google/mozc, commit $(cat MOZC_COMMIT))."
             echo "The weights for the words that go together were learned from sentences of Tatoeba (https://tatoeba.org, CC BY 2.0 FR),"
             echo "of the Japanese Wikipedia (https://ja.wikipedia.org, CC BY-SA) and of JESC, the Japanese-English Subtitle Corpus"
-            echo "(https://nlp.stanford.edu/projects/jesc/, CC BY-SA 4.0). They hold no text."
+            echo "(https://nlp.stanford.edu/projects/jesc/, CC BY-SA 4.0). They, and how often characters follow each other and words are near"
+            echo "each other, were also learned from FineWeb-2 (https://huggingface.co/datasets/HuggingFaceFW/fineweb-2), which is made available"
+            echo "under the ODC Attribution License (https://opendatacommons.org/licenses/by/1-0/). They hold no text."
             echo
             echo "==== Mozc ===="
             cat mozc/LICENSE
