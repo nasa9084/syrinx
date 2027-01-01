@@ -3,19 +3,20 @@ struct TailCosts {
     private let lattice: Lattice
     /// The indexes of the words in the lattice that start at each position
     private var starting: [[Int32]]
-    private var known: [[UInt16: (cost: Int32, next: Int32)]]
+    /// For each position, what is known after words with each right id
+    private var known: [[(right: UInt16, cost: Int32, next: Int32)]]
 
     init(of lattice: Lattice) {
         self.lattice = lattice
         starting = Array(repeating: [], count: lattice.reading.count + 1)
-        known = Array(repeating: [:], count: lattice.reading.count + 1)
+        known = Array(repeating: [], count: lattice.reading.count + 1)
         for (index, node) in lattice.nodes.enumerated() { starting[Int(node.start)].append(Int32(index)) }
     }
 
     /// The cost of the cheapest path from a position to the end, after a word with the right id
     mutating func cost(from position: Int, right: UInt16) -> Int32 {
         if position == lattice.reading.count { return lattice.endCost(right: right) }
-        if let tail = known[position][right] { return tail.cost }
+        if let tail = known[position].first(where: { $0.right == right }) { return tail.cost }
         var least = Int32.max / 2
         var next: Int32 = -1
         for index in starting[position] {
@@ -25,7 +26,7 @@ struct TailCosts {
             let cost = before + cost(from: Int(node.end), right: node.right)
             if cost < least { (least, next) = (cost, index) }
         }
-        known[position][right] = (least, next)
+        known[position].append((right, least, next))
         return least
     }
 
@@ -38,7 +39,7 @@ struct TailCosts {
         path.reverse()
         while case let last = lattice.nodes[path[path.count - 1]], Int(last.end) < lattice.reading.count {
             _ = cost(from: Int(last.end), right: last.right)
-            path.append(Int(known[Int(last.end)][last.right]!.next))
+            path.append(Int(known[Int(last.end)].first { $0.right == last.right }!.next))
         }
         return path
     }

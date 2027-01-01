@@ -80,7 +80,7 @@ static void near(FILE*out,const vector<F>&fs,double llr,int FB){const u64 PB=31,
  fprintf(stderr,"%zu pairs, %lu of them more often\n",e.size(),pos);pt.clear();fuse(out,e,FB,VB);float cv[16];for(int i=0;i<16;i++)cv[i]=lo+(hi-lo)*(i+.5)/16;fwrite(cv,4,16,out);}
 int main(int a,char**v){auto t0=chrono::steady_clock::now();auto T=[&]{return chrono::duration<double>(chrono::steady_clock::now()-t0).count();};
  N=atoi(v[1]);vector<double> th(10,1),gs;{stringstream s(v[2]);string x;int i=2;while(getline(s,x,','))th[i++]=atof(x.c_str());}{stringstream s(v[3]);string x;while(getline(s,x,','))gs.push_back(atof(x.c_str()));}
- vector<F> fs;for(int i=6;i<a;i++){int f=open(v[i],O_RDONLY);struct stat s;fstat(f,&s);fs.push_back({(const char*)mmap(0,s.st_size,PROT_READ,MAP_PRIVATE,f,0),(size_t)s.st_size});}
+ vector<F> fs,gs2;/* before --: for the characters, after it: for the words near each other */bool second=false;for(int i=6;i<a;i++){if(!strcmp(v[i],"--")){second=true;continue;}int f=open(v[i],O_RDONLY);struct stat s;fstat(f,&s);(second?gs2:fs).push_back({(const char*)mmap(0,s.st_size,PROT_READ,MAP_PRIVATE,f,0),(size_t)s.st_size});}if(!second)gs2=fs;
  auto par=[&](auto f){vector<thread> t;for(int i=0;i<NT;i++)t.emplace_back(f,i);for(auto&x:t)x.join();};
  const char*cache=getenv("CACHE");if(FILE*f=cache?fopen(cache,"rb"):0){fclose(f);par([&](int w){tb[w].init(BITS);FILE*f=fopen(cache,"rb");fseek(f,w*(sizeof(E)<<BITS),SEEK_SET);fread(tb[w].t.data(),sizeof(E),1ull<<BITS,f);fclose(f);});}else{
  uint8_t*sk=(uint8_t*)mmap(0,1ull<<SB,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);madvise(sk,1ull<<SB,MADV_HUGEPAGE);
@@ -116,5 +116,5 @@ int main(int a,char**v){auto t0=chrono::steady_clock::now();auto T=[&]{return ch
  {vector<pair<u64,u32>> e;for(auto&p:parts)for(auto&x:p){auto q=[](double v,double lo,int n){int i=(int)((1-v/lo)*n);return max(0,min(n-1,i));};u32 code=x.b==0?q(x.p,P0,ps):ps+q(x.p,P0,pc)*bc+q(x.b,B0,bc);e.push_back({x.h,code});}
   parts.clear();parts.shrink_to_fit();fuse(out,e,FB,QB);}
  fwrite(cp.data(),4,cp.size(),out);fwrite(cb.data(),4,cb.size(),out);fprintf(stderr,"n-grams written %.0fs\n",T());
- near(out,fs,llr,FB);fprintf(stderr,"%ld bytes %.0fs\n",ftell(out),T());fclose(out);
+ near(out,gs2,llr,getenv("NB")?atoi(getenv("NB")):10);fprintf(stderr,"%ld bytes %.0fs\n",ftell(out),T());fclose(out);
 }

@@ -154,7 +154,7 @@ struct SpelledPhrase {
 
     private static let zeros = ["まる", "ぜろ", "れい"].map { Array($0.utf16) }
 
-    /// さんまるに (302), as in the number of a room
+    /// さんまるに (302), as in the number of a room, and the numbers of telephones
     private static func code(_ reading: ArraySlice<UInt16>) -> SpelledPhrase? {
         guard reading.count >= 4 else { return nil }
         var digits: [Int] = []
@@ -170,7 +170,12 @@ struct SpelledPhrase {
                 return nil
             }
         }
-        guard (3...4).contains(digits.count), digits[0] != 0, digits.dropFirst().dropLast().contains(0) else { return nil }
-        return SpelledPhrase(digits.map(String.init).joined(), digits.map(kanji).joined(), cost: certainCost)
+        if digits.count == 2, digits[0] == 0, reading.starts(with: zeros[1]), digits[1] != 2 {
+            return SpelledPhrase(digits.map(String.init).joined(), digits.map(kanji).joined(), cost: decimalCost)
+        }
+        guard (3...8).contains(digits.count) else { return nil }
+        let isRoom = digits.count <= 4 && digits[0] != 0 && digits.dropFirst().dropLast().contains(0)
+        guard isRoom || digits[0] == 0 || digits.count >= 4 else { return nil }
+        return SpelledPhrase(digits.map(String.init).joined(), digits.map(kanji).joined(), cost: isRoom || digits[0] == 0 ? certainCost : decimalCost)
     }
 }

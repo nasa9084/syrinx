@@ -45,22 +45,22 @@ package struct Statistics {
     /// Compares the ways to write one reading coming after the same text
     final class Scorer {
         /// What each says, in units of cost (fitted to sentences that are not counted)
-        private static let gramWeight: Float = 640
-        private static let nearWeight: Float = 100
-        private static let averageWeight: Float = 220
-        private static let farWeight: Float = 240
-        private static let contextWeight: Float = 750
+        private static let gramWeight = Float(ProcessInfo.processInfo.environment["gramWeight"] ?? "") ?? 640
+        private static let nearWeight = Float(ProcessInfo.processInfo.environment["nearWeight"] ?? "") ?? 100
+        private static let averageWeight = Float(ProcessInfo.processInfo.environment["averageWeight"] ?? "") ?? 220
+        private static let farWeight = Float(ProcessInfo.processInfo.environment["farWeight"] ?? "") ?? 240
+        private static let contextWeight = Float(ProcessInfo.processInfo.environment["contextWeight"] ?? "") ?? 1_200
         /// How far apart two words may be
         private static let distance = 60
 
         private let statistics: Statistics
         private let history: [UInt16]
         private let context: [Topic]
-        private var gramCache = [(key: UInt64, value: Float)](repeating: (0, 0), count: 1 << 11)
+        private var gramCache = [Gram](repeating: Gram(), count: 1 << 11)
         private var pairCache = [(key: UInt64, value: Float)](repeating: (0, 0), count: 1 << 12)
 
         private static let start: UInt16 = 1
-        private static let sentenceEnds = Set("。？！?!".utf16)
+        private static let sentenceEnds = UnitSet("。？！?!".utf16)
 
         init(_ statistics: Statistics, after line: [UInt16]) {
             self.statistics = statistics
@@ -98,46 +98,66 @@ package struct Statistics {
 
         // MARK: - Characters
 
+        /// What is known of a character after the five before it
+        private struct Gram {
+            var key: UInt64 = 0
+            /// log10 of how likely the character is
+            var likelihood: Float = 0
+            /// What is left for the characters not seen after the last 1, 2... characters, this one included
+            var backoffs = SIMD8<Float>(repeating: 0)
+        }
+
         private func likelihood(of text: [UInt16]) -> Float {
-            var units = history.suffix(Statistics.order)
+            var units = Array(history.suffix(Statistics.order))
             units.reserveCapacity(units.count + text.count)
+            var sentenceStart = 0
+            var last = Gram()
+            for index in units.indices { last = gram(endingAt: index, of: units, from: 0, after: last) }
             var sum: Float = 0
             for unit in text {
                 let unit: UInt16 = switch unit {
                 case 0x2C: 0x3001
                 case 0x21: 0xFF01
                 case 0x3F: 0xFF1F
+                case 0x25: 0xFF05
                 default: unit
                 }
                 units.append(unit)
-                sum += likelihoodOfLast(units)
+                last = gram(endingAt: units.count - 1, of: units, from: sentenceStart, after: last)
+                sum += last.likelihood
                 // Sentences were counted one by one
-                if Self.sentenceEnds.contains(unit) { units = [Self.start] }
+                if Self.sentenceEnds.contains(unit) {
+                    sentenceStart = units.count
+                    units.append(Self.start)
+                    last = gram(endingAt: sentenceStart, of: units, from: sentenceStart, after: Gram())
+                }
             }
             return sum
         }
 
-        private func likelihoodOfLast(_ units: ArraySlice<UInt16>) -> Float {
-            let units = units.suffix(Statistics.order)
-            var full: UInt64 = 0
-            for unit in units.reversed() { full = Self.step(full, unit) }
-            let slot = Int(full >> 53)
-            if gramCache[slot].key == full { return gramCache[slot].value }
-            // The longest sequence that was kept, and what the longer ones before the character leave for the rest
-            var (probability, backoff): (Float, Float) = (-7, 0)
+        private func gram(endingAt last: Int, of units: [UInt16], from start: Int, after previous: Gram) -> Gram {
+            let count = min(Statistics.order, last - start + 1)
+            var hashes = SIMD8<UInt64>(repeating: 0)
             var hash: UInt64 = 0
-            for (count, unit) in units.reversed().enumerated() {
-                hash = Self.step(hash, unit)
-                if count > 0 {
-                    var before: UInt64 = 0
-                    for unit in units.dropLast().suffix(count).reversed() { before = Self.step(before, unit) }
-                    if let code = statistics.grams[before] { backoff += statistics.backoffs[Int(code)] }
-                }
-                if let code = statistics.grams[hash] { (probability, backoff) = (statistics.probabilities[Int(code)], 0) }
+            for length in 0..<count {
+                hash = Self.step(hash, units[last - length])
+                hashes[length] = hash
             }
-            let value = probability + backoff
-            gramCache[slot] = (full, value)
-            return value
+            let slot = Int(hash >> 53)
+            if gramCache[slot].key == hash { return gramCache[slot] }
+            // The longest sequence that was kept, and what the longer ones before the character leave for the rest
+            var gram = Gram(key: hash)
+            var (probability, backoff): (Float, Float) = (-7, 0)
+            for length in 0..<count {
+                if length > 0 { backoff += previous.backoffs[length - 1] }
+                if let code = statistics.grams[hashes[length]] {
+                    (probability, backoff) = (statistics.probabilities[Int(code)], 0)
+                    gram.backoffs[length] = statistics.backoffs[Int(code)]
+                }
+            }
+            gram.likelihood = probability + backoff
+            gramCache[slot] = gram
+            return gram
         }
 
         private static func step(_ hash: UInt64, _ unit: UInt16) -> UInt64 { mix(hash &* 31 &+ UInt64(unit) &+ 1) }

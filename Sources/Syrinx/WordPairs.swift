@@ -1,3 +1,5 @@
+import Foundation
+
 /// Which words go together, learned from sentences (Training/README.md): 雪 with 降る, not with 振る.
 ///
 /// Works on the text alone. It is cut into runs: a run of kanji or of katakana and the hiragana after it, which hold the
@@ -14,7 +16,7 @@ package struct WordPairs {
     /// How much of the text before counts as around the reading
     package static let contextLength = 60
     /// The cost a weight of 1 stands for
-    package static let unit: Int32 = 25
+    package static let unit = Int32(ProcessInfo.processInfo.environment["UNIT"] ?? "") ?? 25
 
     /// `starts` for some ascending keys
     package static func starts(of keys: [UInt32]) -> [UInt32] {
@@ -72,10 +74,11 @@ package struct WordPairs {
     }
 
     /// 一二三四五六七八九十百千万億
-    private static let kanjiNumbers = Set("一二三四五六七八九十百千万億".utf16)
+    private static let kanjiNumbers = UnitSet("一二三四五六七八九十百千万億".utf16)
     private static let one = "一".utf16.first!
+    private static let numberMarks = UnitSet(".,:．，：".utf16)
     /// As in Training/prepare.py
-    private static let counters = Set("人年月日時分階本枚個円回度歳つ秒畳泊番週点冊匹割名席軒台件位代倍号段章杯頭通着社".utf16)
+    private static let counters = UnitSet("人年月日時分階本枚個円回度歳つ秒畳泊番週点冊匹割名席軒台件位代倍号段章杯頭通着社".utf16)
 
     /// A number with a counter is the same as any other: 三十分, 30分 and 5分 become 0分. 一番 and 一部 are words of their own
     package static func withoutNumbers(_ text: [UInt16]) -> [UInt16] {
@@ -89,7 +92,12 @@ package struct WordPairs {
                 continue
             }
             var end = index + 1
-            while end < text.count, isDigit(text[end]) || kanjiNumbers.contains(text[end]) { end += 1 }
+            while end < text.count {
+                // 2.5, 1,000 and 12:30 are one number
+                let isInside = isDigit(text[end - 1]) && end + 1 < text.count && numberMarks.contains(text[end]) && isDigit(text[end + 1])
+                guard isInside || isDigit(text[end]) || kanjiNumbers.contains(text[end]) else { break }
+                end += 1
+            }
             let isNumber = isDigit(text[index]) || end - index > 1 || text[index] != one && end < text.count && counters.contains(text[end])
             if isNumber { result.append(0x30) } else { result += text[index..<end] }
             index = end
@@ -215,15 +223,17 @@ extension Lattice {
     }
 
     /// Paths with a word this much dearer than the cheapest may still win with the words that go together
-    private static let farFromCheapest: Int32 = 5_000
-    private static let triedChanges = 60
+    private static let farFromCheapest = Int32(ProcessInfo.processInfo.environment["FAR"] ?? "") ?? 5_000
+    private static let firstPaths = Int(ProcessInfo.processInfo.environment["FIRST"] ?? "") ?? 20
+    private static let rounds = Int(ProcessInfo.processInfo.environment["ROUNDS"] ?? "") ?? 2
+    private static let triedChanges = Int(ProcessInfo.processInfo.environment["TRY"] ?? "") ?? 60
 
     /// The ways to write the reading, put in order with the words that go together and those written before.
     ///
     /// Starts from the cheapest (`paths`). A long reading has several words to choose, and the cheapest paths are not enough for
     /// every combination. So the best of them is then changed one word at a time, keeping each change that makes it better
     func rankedPaths(limit: Int) -> [Path] {
-        var paths = paths(limit: max(limit, 20))
+        var paths = paths(limit: max(limit, Self.firstPaths))
         guard !paths.isEmpty else { return [] }
         let line = line
         let scorer = dictionary.statistics.map { Statistics.Scorer($0, after: line) }
@@ -239,7 +249,7 @@ extension Lattice {
             var best = paths.min { $0.cost < $1.cost }!
             let changes = changes(of: cheapest)
             var isChanged = true
-            for _ in 0..<2 where isChanged {
+            for _ in 0..<Self.rounds where isChanged {
                 isChanged = false
                 for change in changes {
                     guard var path = applying(change, to: best), texts.insert(path.text).inserted else { continue }

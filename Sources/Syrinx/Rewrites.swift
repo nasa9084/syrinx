@@ -206,7 +206,7 @@ enum Rewrites {
     private static let kanjiUnits: [UInt16: Int] = Dictionary(uniqueKeysWithValues: zip("十百千".utf16, [10, 100, 1000]))
     private static let largeUnits = Array("万億兆".utf16)
     /// What a number can count. Not the 嵐 of 五十嵐 or the 屋 of 八百屋
-    private static let counters = Set("年月日時分秒人円回個歳才度番本枚冊台階件名点号週泊杯匹頭歩羽曲行位通社校代種問周".utf16)
+    private static let counters = UnitSet("年月日時分秒人円回個歳才度番本枚冊台階件名点号週泊杯匹頭歩羽曲行位通社校代種問周便軒畳章着".utf16)
 
     static func inKanji(_ number: Int) -> [UInt16] {
         guard number < 10_000 else { return inKanji(number / 10_000) + Array("万".utf16) + (number % 10_000 > 0 ? inKanji(number % 10_000) : []) }
